@@ -1,0 +1,155 @@
+# Architecture
+
+## Target pipeline
+
+The finished system is a chain of independent layers. Each one consumes the
+previous layer's output type and knows nothing about the layers beyond it:
+
+```text
+ webcam / video ─► perception ─► temporal ─► human skeleton ─► intent ─┬─► upper-body targets ─┐
+                   (MediaPipe)    filter     (normalized)              └─► locomotion command ─┤
+                                                                                               ▼
+   robot state ◄─ sensors ◄─ MuJoCo physics ◄─ joint torques ◄─ balance / motion ◄─ retargeting + IK
+       │                                                         controller
+       └─► state estimation ─────────────────────────────────────────┘
+```
+
+Planned package layout (packages are created when their milestone starts):
+
+| Package | Responsibility | Milestone |
+|---|---|---|
+| `common/` | config schema, errors, logging, rigid-body math | 1 |
+| `simulation/` | robot model loading, world composition, physics stepping, ground-truth state | 1 |
+| `visualization/` | offscreen rendering, cameras, Qt front end | 1 (third person), 7 (first person) |
+| `app/` | wiring: sessions, real-time pacing, entry points | 1 |
+| `control/` | joint PD/torque control, standing balance | 2 |
+| `perception/` | video sources, MediaPipe wrapper, temporal filters | 3 |
+| `motion/` | human skeleton normalization, gait detection, intent | 3, 5, 6 |
+| `retargeting/` | human-to-robot mapping, inverse kinematics | 4 |
+| `locomotion/` | footstep planning, gait controller | 6 |
+| `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
+| `recording/` | session record and deterministic replay | 9 |
+
+## What exists (Milestone 1)
+
+```text
+__main__.py (CLI)
+   │
+   ▼
+app/application.py ──► app/session.py ──► app/realtime.py
+   │                      │   │
+   │                      │   └──► visualization/cameras.py   (MjData ─► RGB array)
+   │                      ▼
+   │               simulation/mujoco_sim.py ──► simulation/robot.py
+   │                      │                          ▲
+   │                      └──► simulation/environment.py
+   ▼
+visualization/ui/main_window.py   (Qt: displays frames + status, forwards clicks)
+
+common/{config, errors, logging, math, paths}   ◄── used by all of the above
+```
+
+### Dependency rules
+
+- `common` depends on nothing in the project.
+- `simulation` depends only on `common`. It knows nothing about cameras,
+  UI, or (later) perception and control.
+- `visualization.cameras` reads `MjData` but never writes it.
+- `visualization.ui` holds no robotics logic. Each timer tick it tells the
+  session how much wall time passed, then draws what the session returns.
+- `app` composes the layers. Later milestones add the controller here, between
+  `SimulationSession.advance` and `MujocoSimulation.set_joint_torques`.
+
+The config schema lives in `common/config.py`, not in `app/`, so the
+simulation layer can take its typed config sections without importing from
+the application layer that sits above it.
+
+## One simulation tick
+
+```text
+Qt timer (60 Hz) ─► MainWindow._on_tick(wall_dt)
+                      └─► SimulationSession.tick(wall_dt)
+                            ├─ RealTimeStepper.steps_for(wall_dt) ─► n   (n ≤ max_steps_per_frame)
+                            └─ advance(n): repeat n times
+                                  set_joint_torques(τ)   (M1: τ = 0)
+                                  mj_step                (2 ms)
+                      └─► render third-person view ─► QImage
+                      └─► SessionStatus ─► status panel
+```
+
+Commands such as `headless` call `advance(n)` directly, so they run as fast
+as the CPU allows (about 30× real time in passive mode).
+
+## Design decisions
+
+**MuJoCo is the only authority on physical state.** `MujocoSimulation`
+exposes torque commands and time stepping. The only operations that write
+pose directly are `reset()` (restore a keyframe) and `place_base()`, which is
+for test and experiment setup only. Nothing teleports the robot during
+control.
+
+**Control happens in the project's code, not inside the engine.** Actuators
+are pure torque motors (see [robot_model.md](robot_model.md)). The PD loop
+added in Milestone 2 is ordinary, testable Python, so the sensing latency,
+noise and saturation it suffers can be injected and measured later.
+
+**Consistent state snapshots.** After `mj_step`, MuJoCo has already integrated
+`qpos`/`qvel`, but derived quantities (`subtree_com`, contacts, constraint
+forces) still describe the state *before* that integration. This first showed
+up as a free-fall test that came out one step short. `state()` therefore runs
+`mj_forward` when anything changed since the last evaluation. This recomputes
+derived quantities without touching the trajectory, and a test checks that
+reading the state does not perturb it.
+
+**Configuration is data.** All tunables live in `config/default.yaml`. The
+typed dataclasses in `common/config.py` declare structure only, with no
+default values. Loading rejects unknown keys (typos), missing keys and wrong
+types. Relative paths resolve against the config file's directory.
+
+**Real-time pacing drops backlog, never bursts.** `RealTimeStepper` carries
+fractional steps between frames, so simulated time tracks wall time × speed.
+If the host falls behind, it runs at most `max_steps_per_frame` steps and
+discards the rest. The simulation slows down instead of freezing the UI while
+it catches up.
+
+## Physics notes
+
+**Integrator.** The model uses MuJoCo's `implicitfast` integrator at
+dt = 2 ms, as Menagerie authored it. It is semi-implicit Euler with implicit
+joint damping: velocity is updated first, then position with the new velocity.
+From rest under gravity, after N steps:
+
+$$ \Delta z = g\,\Delta t^2 \frac{N(N+1)}{2} = \tfrac12 g t^2 + \tfrac12 g\,t\,\Delta t $$
+
+The free-fall test checks this exact discrete form to 1e-9.
+
+**Momentum conservation.** In flight, joint torques are internal forces and
+cannot move the centre of mass horizontally. The first-order integrator
+leaves an O(Δt) error. With large random torques for 0.2 s, the COM drifts
+8.4 mm at 2 ms and 4.1 mm at 1 ms, while RK4 at 2 ms gives 0.014 mm. The test
+asserts the halving, which is what conservation looks like for a first-order
+method. A test with a fixed tolerance would only measure the integrator.
+
+**Ground reaction force.** For every contact involving the floor,
+`mj_contactForce` returns the force in the contact frame (normal, tangent 1,
+tangent 2), and it acts on `geom2` along +normal. With the contact frame's
+rows as the axes `R`:
+
+$$ F_\text{world} = \pm R^\top f_\text{contact} $$
+
+The sign is `+` when the floor is `geom1`. Summed over contacts, this gives
+the net force of the floor on the robot. At rest it equals m·g to within
+0.1 % (327.1 N for 33.34 kg).
+
+**Tilt.** For base orientation quaternion q = (w, x, y, z), the angle between
+the body z-axis and world z is
+
+$$ \theta = \arccos\big(R_{33}\big) = \arccos\big(1 - 2(x^2 + y^2)\big) $$
+
+It ignores yaw, as a tilt measure should.
+
+**Fall flag.** The robot counts as fallen if the pelvis is below 0.45 m or
+tilted more than 60° (both configurable). Height alone missed the robot
+jackknifing at the hips, with the pelvis still 0.63 m up but pitched 90°.
+This is a ground-truth label for tests and display, not a balance controller
+input.
