@@ -1,0 +1,46 @@
+# Default configuration for the humanoid teleoperation simulator.
+#
+# Every tunable value lives here; the code holds no defaults of its own.
+# Relative paths are resolved against the directory containing this file.
+
+simulation:
+  model_path: ../models/unitree_g1/g1.xml
+  # Physics step (s). 2 ms is the MuJoCo default and what the G1 model was authored for.
+  timestep: 0.002
+  # World-frame gravity (m/s^2).
+  gravity: [0.0, 0.0, -9.81]
+  # Keyframe in the robot model used as the reset pose.
+  initial_keyframe: stand
+  # Time constant (s) of MuJoCo's soft joint-limit constraint. The default
+  # (0.02 s) lets a free forearm hitting its limit at 44 rad/s overshoot by
+  # 0.28 rad; 0.008 s cuts that to 0.08 rad and matches Menagerie's MJX G1.
+  # 0.004 s (2x timestep, the stability floor) made resting contacts creep.
+  joint_limit_time_constant: 0.008
+  # The robot is reported as fallen when the base (pelvis) is lower than
+  # fall_height_threshold (m) or tilted further than fall_tilt_threshold_deg
+  # from vertical. The G1 pelvis sits at ~0.79 m standing and ~0.15-0.35 m
+  # collapsed; height alone misses a robot jackknifing at the hips.
+  fall_height_threshold: 0.45
+  fall_tilt_threshold_deg: 60.0
+
+scene:
+  floor_size: 20.0          # half-extent of the visible floor plane (m)
+  floor_friction: 1.0       # sliding friction coefficient of the floor
+
+viewer:
+  width: 1280
+  height: 720
+  frame_rate: 60.0          # UI refresh rate (Hz)
+  # Upper bound on physics steps per UI frame, so a stalled UI cannot
+  # trigger an unbounded catch-up burst (0.1 s of sim time at 2 ms steps).
+  max_steps_per_frame: 50
+
+third_person_camera:
+  body: pelvis              # body the camera tracks
+  distance: 3.0             # m
+  azimuth: 135.0            # deg, MuJoCo convention (0 = looking along +x)
+  elevation: -15.0          # deg, negative looks down
+
+logging:
+  level: INFO
+  format: text              # "text" (key=value) or "json"

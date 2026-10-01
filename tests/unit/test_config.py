@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from humanoid_teleop.common.config import default_config_path, load_config
+from humanoid_teleop.common.errors import ConfigError
+
+
+def _default_raw() -> dict[str, Any]:
+    raw: dict[str, Any] = yaml.safe_load(default_config_path().read_text())
+    # Absolute so the copy works from any directory.
+    raw["simulation"]["model_path"] = str(load_config().simulation.model_path)
+    return raw
+
+
+def _write(tmp_path: Path, raw: dict[str, Any]) -> Path:
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    return path
+
+
+def test_default_config_loads_with_typed_values() -> None:
+    config = load_config()
+    assert config.simulation.model_path.is_absolute()
+    assert config.simulation.model_path.is_file()
+    assert config.simulation.timestep == pytest.approx(0.002)
+    assert config.simulation.gravity == (0.0, 0.0, -9.81)
+    assert isinstance(config.viewer.width, int)
+
+
+def test_relative_paths_resolve_against_config_directory(tmp_path: Path) -> None:
+    raw = _default_raw()
+    model = Path(raw["simulation"]["model_path"])
+    (tmp_path / "nested").mkdir()
+    link = tmp_path / "robot.xml"
+    link.symlink_to(model)
+    raw["simulation"]["model_path"] = "../robot.xml"
+    config = load_config(_write(tmp_path / "nested", raw))
+    assert config.simulation.model_path == model.resolve()
+
+
+def test_unknown_key_is_rejected(tmp_path: Path) -> None:
+    raw = _default_raw()
+    raw["simulation"]["timestpe"] = 0.001
+    with pytest.raises(ConfigError, match="unknown keys"):
+        load_config(_write(tmp_path, raw))
+
+
+def test_missing_key_is_rejected(tmp_path: Path) -> None:
+    raw = _default_raw()
+    del raw["viewer"]["frame_rate"]
+    with pytest.raises(ConfigError, match="missing keys"):
+        load_config(_write(tmp_path, raw))
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("simulation", "timestep", "fast"),
+        ("simulation", "timestep", True),
+        ("viewer", "width", 1280.5),
+        ("simulation", "gravity", [0.0, -9.81]),
+        ("logging", "format", "xml"),
+    ],
+)
+def test_wrong_types_are_rejected(tmp_path: Path, section: str, key: str, value: object) -> None:
+    raw = _default_raw()
+    raw[section][key] = value
+    with pytest.raises(ConfigError):
+        load_config(_write(tmp_path, raw))
+
+
+def test_integer_is_accepted_for_float(tmp_path: Path) -> None:
+    raw = _default_raw()
+    raw["third_person_camera"]["distance"] = 4
+    config = load_config(_write(tmp_path, raw))
+    assert config.third_person_camera.distance == 4.0
+    assert isinstance(config.third_person_camera.distance, float)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("simulation", "timestep", 0.0),
+        ("simulation", "model_path", "/nonexistent/robot.xml"),
+        ("viewer", "max_steps_per_frame", 0),
+        ("third_person_camera", "distance", -1.0),
+    ],
+)
+def test_invalid_values_are_rejected(tmp_path: Path, section: str, key: str, value: object) -> None:
+    raw = _default_raw()
+    raw[section][key] = value
+    with pytest.raises(ConfigError):
+        load_config(_write(tmp_path, raw))
+
+
+def test_missing_file_raises_config_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(tmp_path / "absent.yaml")
