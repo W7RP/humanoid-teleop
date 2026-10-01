@@ -33,10 +33,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def _print_info(config: AppConfig) -> int:
     from humanoid_teleop.simulation.environment import build_world
-    from humanoid_teleop.simulation.robot import RobotDescription
+    from humanoid_teleop.simulation.robot import describe_robot
 
     model = build_world(config.simulation, config.scene, config.viewer)
-    robot = RobotDescription.from_model(model)
+    robot = describe_robot(model)
     print(f"model:      {config.simulation.model_path}")
     print(f"base body:  {robot.base_body}")
     print(f"total mass: {robot.total_mass:.2f} kg")

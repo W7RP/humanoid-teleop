@@ -28,4 +28,4 @@ def world_model(config: AppConfig) -> mujoco.MjModel:
 
 @pytest.fixture
 def sim(world_model: mujoco.MjModel, config: AppConfig) -> MujocoSimulation:
-    return MujocoSimulation(world_model, config.simulation)
+    return MujocoSimulation(world_model, config.simulation, config.robot)

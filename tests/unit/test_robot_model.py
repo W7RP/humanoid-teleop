@@ -10,7 +10,8 @@ import pytest
 
 from humanoid_teleop.common.config import AppConfig
 from humanoid_teleop.common.errors import ModelError
-from humanoid_teleop.simulation.robot import RobotDescription, load_robot_spec
+from humanoid_teleop.common.types import RobotDescription
+from humanoid_teleop.simulation.robot import describe_robot, load_robot_spec
 
 EXPECTED_JOINTS = 29  # 6 per leg, 3 waist, 7 per arm
 LIMIT_TC = 0.008
@@ -18,7 +19,7 @@ LIMIT_TC = 0.008
 
 @pytest.fixture(scope="module")
 def robot(world_model: mujoco.MjModel) -> RobotDescription:
-    return RobotDescription.from_model(world_model)
+    return describe_robot(world_model)
 
 
 def test_robot_has_expected_kinematic_structure(robot: RobotDescription) -> None:

@@ -101,3 +101,24 @@ def test_invalid_values_are_rejected(tmp_path: Path, section: str, key: str, val
 def test_missing_file_raises_config_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="not found"):
         load_config(tmp_path / "absent.yaml")
+
+
+def test_joint_rule_lists_are_parsed(tmp_path: Path) -> None:
+    config = load_config()
+    assert config.control.standing_posture[1].match == "knee"
+    assert config.control.standing_posture[1].value == 0.4
+    assert config.robot.velocity_limits[-1].match == ""
+
+
+def test_control_rate_must_divide_the_physics_rate(tmp_path: Path) -> None:
+    raw = _default_raw()
+    raw["control"]["rate_hz"] = 300.0
+    with pytest.raises(ConfigError, match="divide"):
+        load_config(_write(tmp_path, raw))
+
+
+def test_rule_list_items_are_validated(tmp_path: Path) -> None:
+    raw = _default_raw()
+    raw["control"]["posture_gains"].append({"match": "elbow", "kp": "stiff", "kd": 1.0})
+    with pytest.raises(ConfigError, match=r"posture_gains\[6\]"):
+        load_config(_write(tmp_path, raw))

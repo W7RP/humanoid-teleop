@@ -7,6 +7,8 @@ tests) can display them.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
@@ -42,8 +44,16 @@ class OffscreenRenderer:
                 f"could not create an OpenGL context for offscreen rendering: {exc}"
             ) from exc
 
-    def render(self, data: mujoco.MjData, camera: mujoco.MjvCamera | str) -> RgbImage:
+    def render(
+        self,
+        data: mujoco.MjData,
+        camera: mujoco.MjvCamera | str,
+        decorate: Callable[[mujoco.MjvScene], None] | None = None,
+    ) -> RgbImage:
+        """Render one view; ``decorate`` may append visual-only geoms to the scene."""
         self._renderer.update_scene(data, camera=camera)
+        if decorate is not None:
+            decorate(self._renderer.scene)
         image: RgbImage = self._renderer.render()
         return image
 

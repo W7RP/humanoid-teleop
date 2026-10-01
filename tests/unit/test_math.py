@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from humanoid_teleop.common.math import quat_normalize, quat_to_rotmat, tilt_angle
+from humanoid_teleop.common.math import quat_normalize, quat_to_rotmat, tilt_angle, yaw_angle
 
 
 def _axis_angle_quat(axis: list[float], angle: float) -> np.ndarray:
@@ -48,3 +48,20 @@ def test_tilt_angle_of_horizontal_axis_rotation(axis: list[float], angle: float)
 
 def test_yaw_does_not_tilt() -> None:
     assert tilt_angle(_axis_angle_quat([0, 0, 1], 2.0)) == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("yaw", [0.0, 0.5, -2.0, 3.0])
+def test_yaw_angle_ignores_pitch(yaw: float) -> None:
+    q_yaw = _axis_angle_quat([0, 0, 1], yaw)
+    q_pitch = _axis_angle_quat([0, 1, 0], 0.3)
+    w1, x1, y1, z1 = q_yaw
+    w2, x2, y2, z2 = q_pitch
+    combined = np.array(
+        [  # yaw then pitch about the body y-axis
+            w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+        ]
+    )
+    assert yaw_angle(combined) == pytest.approx(yaw)

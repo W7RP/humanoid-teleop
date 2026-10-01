@@ -1,7 +1,8 @@
-"""Main window: a third-person viewport, run controls and a status panel.
+"""Main window: third-person viewport, run and disturbance controls, status.
 
 The window owns no robotics logic. Each timer tick it tells the session how
-much wall time passed, then displays the rendered frame and status.
+much wall time passed, then displays the rendered frame and status; buttons
+forward to session methods.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QGroupBox,
@@ -23,10 +25,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from humanoid_teleop.app.session import SessionStatus, SimulationSession
+from humanoid_teleop.app.session import PushDirection, SimulationSession
+from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig
+from humanoid_teleop.common.math import yaw_angle
 from humanoid_teleop.visualization.cameras import RgbImage
+from humanoid_teleop.visualization.ui.balance_view import BalanceView
+from humanoid_teleop.visualization.ui.status_format import Row, status_rows
 
 SPEED_CHOICES = (0.1, 0.25, 0.5, 1.0, 2.0)
+_SIDE_PANEL_WIDTH = 280
 
 
 def to_qimage(image: RgbImage) -> QImage:
@@ -35,22 +42,14 @@ def to_qimage(image: RgbImage) -> QImage:
     return QImage(image.data, width, height, 3 * width, QImage.Format.Format_RGB888).copy()
 
 
-STATUS_FIELDS = (
-    ("state", "State"),
-    ("sim_time", "Sim time"),
-    ("rtf", "Real-time factor"),
-    ("base_height", "Base height"),
-    ("tilt", "Base tilt"),
-    ("ground_force", "Ground force (z)"),
-    ("posture", "Posture"),
-)
-
-
 class MainWindow(QMainWindow):
-    def __init__(self, session: SimulationSession, frame_rate: float) -> None:
+    def __init__(
+        self, session: SimulationSession, frame_rate: float, disturbance: DisturbanceConfig
+    ) -> None:
         super().__init__()
         self._session = session
-        self.setWindowTitle("Humanoid Teleop — Physics Sandbox")
+        self._disturbance = disturbance
+        self.setWindowTitle("Humanoid Teleop — Standing Balance")
 
         self._viewport = QLabel("rendering unavailable")
         self._viewport.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -58,20 +57,17 @@ class MainWindow(QMainWindow):
         self._viewport.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self._viewport.setStyleSheet("background-color: #111; color: #888;")
 
+        root = QVBoxLayout()
+        root.addLayout(self._build_run_controls())
+        root.addLayout(self._build_disturbance_controls())
         body = QHBoxLayout()
         body.addWidget(self._viewport, 1)
-        side = QVBoxLayout()
-        side.addWidget(self._build_status_panel())
-        side.addStretch(1)
-        body.addLayout(side)
-
-        root = QVBoxLayout()
-        root.addLayout(self._build_controls())
+        body.addWidget(self._build_side_panel())
         root.addLayout(body, 1)
         container = QWidget()
         container.setLayout(root)
         self.setCentralWidget(container)
-        self.resize(1280, 760)
+        self.resize(1320, 820)
 
         self._last_tick = time.perf_counter()
         self._timer = QTimer(self)
@@ -80,7 +76,27 @@ class MainWindow(QMainWindow):
         self._timer.start(round(1000.0 / frame_rate))
         self._refresh()
 
-    def _build_controls(self) -> QHBoxLayout:
+    def _build_side_panel(self) -> QWidget:
+        self._status_form = QFormLayout()
+        self._status_labels: dict[str, QLabel] = {}
+        status_box = QGroupBox("Robot status")
+        status_box.setLayout(self._status_form)
+
+        self._balance_view = BalanceView()
+        balance_layout = QVBoxLayout()
+        balance_layout.addWidget(self._balance_view)
+        balance_box = QGroupBox("Support polygon (top view, forward up)")
+        balance_box.setLayout(balance_layout)
+
+        side = QVBoxLayout()
+        side.addWidget(status_box)
+        side.addWidget(balance_box, 1)
+        panel = QWidget()
+        panel.setLayout(side)
+        panel.setFixedWidth(_SIDE_PANEL_WIDTH)
+        return panel
+
+    def _build_run_controls(self) -> QHBoxLayout:
         self._run_button = QPushButton("Start")
         self._run_button.setObjectName("runButton")
         self._run_button.clicked.connect(self._toggle_running)
@@ -92,28 +108,49 @@ class MainWindow(QMainWindow):
             self._speed.addItem(f"{speed:g}x", speed)
         self._speed.setCurrentIndex(SPEED_CHOICES.index(1.0))
         self._speed.currentIndexChanged.connect(self._speed_changed)
+        self._mode = QComboBox()
+        self._mode.setObjectName("modeCombo")
+        self._mode.addItems(list(CONTROL_MODES))
+        self._mode.setCurrentText(self._session.mode)
+        self._mode.currentTextChanged.connect(self._mode_changed)
+        self._markers = QCheckBox("Balance markers")
+        self._markers.setChecked(True)
 
         controls = QHBoxLayout()
         controls.addWidget(self._run_button)
         controls.addWidget(reset_button)
         controls.addWidget(QLabel("Speed"))
         controls.addWidget(self._speed)
+        controls.addSpacing(16)
+        controls.addWidget(QLabel("Controller"))
+        controls.addWidget(self._mode)
+        controls.addSpacing(16)
+        controls.addWidget(self._markers)
         controls.addStretch(1)
         return controls
 
-    def _build_status_panel(self) -> QGroupBox:
-        self._status_labels: dict[str, QLabel] = {}
-        form = QFormLayout()
-        for key, title in STATUS_FIELDS:
-            label = QLabel("—")
-            label.setObjectName(f"status_{key}")
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            self._status_labels[key] = label
-            form.addRow(title, label)
-        box = QGroupBox("Robot status")
-        box.setLayout(form)
-        box.setFixedWidth(260)
-        return box
+    def _build_disturbance_controls(self) -> QHBoxLayout:
+        disturbance = self._disturbance
+        self._direction = QComboBox()
+        self._direction.setObjectName("pushDirection")
+        for direction in PushDirection:
+            self._direction.addItem(direction.value, direction)
+        small = QPushButton(f"Push {disturbance.small_force:g} N")
+        small.setObjectName("pushSmall")
+        small.clicked.connect(lambda: self._push(disturbance.small_force))
+        large = QPushButton(f"Push {disturbance.large_force:g} N")
+        large.setObjectName("pushLarge")
+        large.clicked.connect(lambda: self._push(disturbance.large_force))
+
+        controls = QHBoxLayout()
+        controls.addWidget(
+            QLabel(f"Push {disturbance.body} for {1000 * disturbance.duration:g} ms:")
+        )
+        controls.addWidget(self._direction)
+        controls.addWidget(small)
+        controls.addWidget(large)
+        controls.addStretch(1)
+        return controls
 
     def _toggle_running(self) -> None:
         if self._session.running:
@@ -131,6 +168,13 @@ class MainWindow(QMainWindow):
     def _speed_changed(self) -> None:
         self._session.speed = float(self._speed.currentData())
 
+    def _mode_changed(self, mode: str) -> None:
+        self._session.mode = mode
+        self._refresh()
+
+    def _push(self, force: float) -> None:
+        self._session.push(PushDirection(self._direction.currentData()), force)
+
     def _on_tick(self) -> None:
         now = time.perf_counter()
         self._session.tick(now - self._last_tick)
@@ -138,7 +182,7 @@ class MainWindow(QMainWindow):
         self._refresh()
 
     def _refresh(self) -> None:
-        frame = self._session.render_third_person()
+        frame = self._session.render_third_person(show_balance=self._markers.isChecked())
         if frame is not None:
             pixmap = QPixmap.fromImage(to_qimage(frame))
             self._viewport.setPixmap(
@@ -148,18 +192,22 @@ class MainWindow(QMainWindow):
                     Qt.TransformationMode.SmoothTransformation,
                 )
             )
-        self._show_status(self._session.status())
+        status = self._session.status()
+        for row in status_rows(status):
+            self._show_row(row)
+        heading = yaw_angle(status.state.base_orientation)
+        self._balance_view.show_balance(status.balance, status.cop, heading)
 
-    def _show_status(self, status: SessionStatus) -> None:
-        labels = self._status_labels
-        labels["state"].setText("RUNNING" if status.running else "PAUSED")
-        labels["sim_time"].setText(f"{status.sim_time:8.3f} s")
-        labels["rtf"].setText(f"{status.real_time_factor:5.2f}")
-        labels["base_height"].setText(f"{status.base_height:6.3f} m")
-        labels["tilt"].setText(f"{status.base_tilt_deg:6.1f} deg")
-        labels["ground_force"].setText(f"{status.ground_force_n:7.1f} N")
-        labels["posture"].setText("FALLEN" if status.fallen else "UPRIGHT")
-        labels["posture"].setStyleSheet("color: #d33;" if status.fallen else "color: #2a2;")
+    def _show_row(self, row: Row) -> None:
+        label = self._status_labels.get(row.key)
+        if label is None:
+            label = QLabel()
+            label.setObjectName(f"status_{row.key}")
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self._status_labels[row.key] = label
+            self._status_form.addRow(row.title, label)
+        label.setText(row.text)
+        label.setStyleSheet(f"color: {row.color};" if row.color else "")
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt override)
         self._timer.stop()

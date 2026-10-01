@@ -32,3 +32,9 @@ def tilt_angle(q: FloatArray) -> float:
     """Angle (rad) between the body z-axis and the world z-axis, in [0, pi]."""
     up_component = quat_to_rotmat(q)[2, 2]
     return float(np.arccos(np.clip(up_component, -1.0, 1.0)))
+
+
+def yaw_angle(q: FloatArray) -> float:
+    """Heading (rad) of the body x-axis projected onto the world xy-plane."""
+    w, x, y, z = quat_normalize(q)
+    return float(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))

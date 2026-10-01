@@ -12,14 +12,13 @@ The vendored Unitree G1 MJCF is left unmodified on disk; on load:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
 from humanoid_teleop.common.errors import ModelError
-from humanoid_teleop.common.math import FloatArray
+from humanoid_teleop.common.types import JointInfo, RobotDescription
 
 # Critically damped joint-limit constraint (MuJoCo solref damping ratio).
 _LIMIT_DAMPING_RATIO = 1.0
@@ -60,100 +59,41 @@ def load_robot_spec(model_path: Path, joint_limit_time_constant: float) -> mujoc
     return spec
 
 
-@dataclass(frozen=True)
-class JointInfo:
-    """One actuated hinge joint and where its data lives in MuJoCo arrays."""
+def describe_robot(model: mujoco.MjModel) -> RobotDescription:
+    """Extract the actuated joints and base of a compiled robot model."""
+    free = [j for j in range(model.njnt) if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE]
+    if len(free) != 1:
+        raise ModelError("expected exactly one floating base joint")
+    base_body_id = int(model.jnt_bodyid[free[0]])
 
-    name: str
-    qpos_index: int
-    dof_index: int
-    actuator_index: int
-    position_range: tuple[float, float]
-    torque_limit: float
-
-
-@dataclass(frozen=True)
-class RobotDescription:
-    """Static facts about the compiled robot, independent of simulation state."""
-
-    base_body: str
-    base_body_id: int
-    joints: tuple[JointInfo, ...]
-    total_mass: float
-
-    @property
-    def num_joints(self) -> int:
-        return len(self.joints)
-
-    @property
-    def joint_names(self) -> tuple[str, ...]:
-        return tuple(j.name for j in self.joints)
-
-    @property
-    def qpos_indices(self) -> np.ndarray:
-        return np.array([j.qpos_index for j in self.joints])
-
-    @property
-    def dof_indices(self) -> np.ndarray:
-        return np.array([j.dof_index for j in self.joints])
-
-    @property
-    def actuator_indices(self) -> np.ndarray:
-        return np.array([j.actuator_index for j in self.joints])
-
-    @property
-    def torque_limits(self) -> FloatArray:
-        return np.array([j.torque_limit for j in self.joints])
-
-    @property
-    def position_lower(self) -> FloatArray:
-        return np.array([j.position_range[0] for j in self.joints])
-
-    @property
-    def position_upper(self) -> FloatArray:
-        return np.array([j.position_range[1] for j in self.joints])
-
-    def joint_index(self, name: str) -> int:
-        for i, joint in enumerate(self.joints):
-            if joint.name == name:
-                return i
-        raise KeyError(f"no actuated joint named {name!r}")
-
-    @classmethod
-    def from_model(cls, model: mujoco.MjModel) -> RobotDescription:
-        free = [j for j in range(model.njnt) if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE]
-        if len(free) != 1:
-            raise ModelError("expected exactly one floating base joint")
-        base_body_id = int(model.jnt_bodyid[free[0]])
-
-        actuator_of_joint = {
-            int(model.actuator_trnid[a, 0]): a
-            for a in range(model.nu)
-            if model.actuator_trntype[a] == mujoco.mjtTrn.mjTRN_JOINT
-        }
-        joints = []
-        for j in range(model.njnt):
-            if model.jnt_type[j] != mujoco.mjtJoint.mjJNT_HINGE:
-                continue
-            name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j)
-            if j not in actuator_of_joint:
-                raise ModelError(f"hinge joint {name} has no actuator")
-            if not model.jnt_limited[j]:
-                raise ModelError(f"hinge joint {name} has no position limits")
-            actuator = actuator_of_joint[j]
-            joints.append(
-                JointInfo(
-                    name=name,
-                    qpos_index=int(model.jnt_qposadr[j]),
-                    dof_index=int(model.jnt_dofadr[j]),
-                    actuator_index=actuator,
-                    position_range=(float(model.jnt_range[j, 0]), float(model.jnt_range[j, 1])),
-                    torque_limit=float(model.actuator_ctrlrange[actuator, 1]),
-                )
+    actuator_of_joint = {
+        int(model.actuator_trnid[a, 0]): a
+        for a in range(model.nu)
+        if model.actuator_trntype[a] == mujoco.mjtTrn.mjTRN_JOINT
+    }
+    joints = []
+    for j in range(model.njnt):
+        if model.jnt_type[j] != mujoco.mjtJoint.mjJNT_HINGE:
+            continue
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j)
+        if j not in actuator_of_joint:
+            raise ModelError(f"hinge joint {name} has no actuator")
+        if not model.jnt_limited[j]:
+            raise ModelError(f"hinge joint {name} has no position limits")
+        actuator = actuator_of_joint[j]
+        joints.append(
+            JointInfo(
+                name=name,
+                qpos_index=int(model.jnt_qposadr[j]),
+                dof_index=int(model.jnt_dofadr[j]),
+                actuator_index=actuator,
+                position_range=(float(model.jnt_range[j, 0]), float(model.jnt_range[j, 1])),
+                torque_limit=float(model.actuator_ctrlrange[actuator, 1]),
             )
-        return cls(
-            base_body=mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, base_body_id),
-            base_body_id=base_body_id,
-            joints=tuple(joints),
-            total_mass=float(model.body_subtreemass[base_body_id]),
         )
+    return RobotDescription(
+        base_body=mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, base_body_id),
+        base_body_id=base_body_id,
+        joints=tuple(joints),
+        total_mass=float(model.body_subtreemass[base_body_id]),
+    )

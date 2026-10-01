@@ -33,6 +33,67 @@ class SimulationConfig:
 
 
 @dataclass(frozen=True)
+class JointRule:
+    """Assigns ``value`` to every joint whose name contains ``match`` (first rule wins)."""
+
+    match: str
+    value: float
+
+
+@dataclass(frozen=True)
+class FootConfig:
+    body: str  # body whose sphere geoms are the foot's ground contacts
+    ankle_pitch_joint: str
+    ankle_roll_joint: str
+
+
+@dataclass(frozen=True)
+class RobotConfig:
+    left_foot: FootConfig
+    right_foot: FootConfig
+    velocity_limits: tuple[JointRule, ...]
+    torque_speed_knee_fraction: float
+
+
+@dataclass(frozen=True)
+class JointGainRule:
+    match: str
+    kp: float
+    kd: float
+
+
+@dataclass(frozen=True)
+class BalanceConfig:
+    dcm_gain: float
+    support_margin: float
+    min_com_height: float
+    stable_dcm_error: float
+    stable_com_speed: float
+
+
+ControlMode = Literal["passive", "posture", "balance"]
+CONTROL_MODES: tuple[ControlMode, ...] = typing.get_args(ControlMode)
+
+
+@dataclass(frozen=True)
+class ControlConfig:
+    mode: ControlMode
+    rate_hz: float
+    standing_posture: tuple[JointRule, ...]
+    posture_gains: tuple[JointGainRule, ...]
+    balance_gains: tuple[JointGainRule, ...]
+    balance: BalanceConfig
+
+
+@dataclass(frozen=True)
+class DisturbanceConfig:
+    body: str
+    duration: float
+    small_force: float
+    large_force: float
+
+
+@dataclass(frozen=True)
 class SceneConfig:
     floor_size: float
     floor_friction: float
@@ -63,6 +124,9 @@ class LoggingConfig:
 @dataclass(frozen=True)
 class AppConfig:
     simulation: SimulationConfig
+    robot: RobotConfig
+    control: ControlConfig
+    disturbance: DisturbanceConfig
     scene: SceneConfig
     viewer: ViewerConfig
     third_person_camera: ThirdPersonCameraConfig
@@ -105,6 +169,35 @@ def _validate(config: AppConfig) -> None:
         raise ConfigError("viewer.max_steps_per_frame must be at least 1")
     if config.third_person_camera.distance <= 0.0:
         raise ConfigError("third_person_camera.distance must be positive")
+    if not 0.0 <= config.robot.torque_speed_knee_fraction < 1.0:
+        raise ConfigError("robot.torque_speed_knee_fraction must be in [0, 1)")
+    if any(rule.value <= 0.0 for rule in config.robot.velocity_limits):
+        raise ConfigError("robot.velocity_limits must be positive")
+    _validate_control(config.control, sim.timestep)
+    if config.disturbance.duration <= 0.0:
+        raise ConfigError("disturbance.duration must be positive")
+
+
+def control_decimation(rate_hz: float, timestep: float) -> int:
+    """Physics steps per control step; the control rate must divide the physics rate."""
+    if rate_hz <= 0.0:
+        raise ConfigError("control.rate_hz must be positive")
+    steps = 1.0 / (rate_hz * timestep)
+    if abs(steps - round(steps)) > 1e-6 or round(steps) < 1:
+        raise ConfigError(
+            "control.rate_hz must divide the physics rate (1 / simulation.timestep) exactly"
+        )
+    return round(steps)
+
+
+def _validate_control(control: ControlConfig, timestep: float) -> None:
+    control_decimation(control.rate_hz, timestep)
+    for rule in (*control.posture_gains, *control.balance_gains):
+        if rule.kp < 0.0 or rule.kd < 0.0:
+            raise ConfigError(f"control gains for {rule.match!r} must be non-negative")
+    balance = control.balance
+    if balance.support_margin < 0.0 or balance.min_com_height <= 0.0:
+        raise ConfigError("control.balance margins and heights must be positive")
 
 
 def _build[T](cls: type[T], raw: object, where: str, base_dir: Path) -> T:
@@ -130,33 +223,48 @@ def _coerce(hint: Any, value: object, where: str, base_dir: Path) -> object:
     origin = typing.get_origin(hint)
     if dataclasses.is_dataclass(hint):
         return _build(hint, value, where, base_dir)  # type: ignore[arg-type]
-    if hint is Path:
-        if not isinstance(value, str):
-            raise ConfigError(f"{where}: expected a path string")
-        path = Path(value)
-        return path if path.is_absolute() else (base_dir / path).resolve()
-    if hint is float:
-        # YAML writes 1.0 as a float but 1 as an int; both are valid floats.
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise ConfigError(f"{where}: expected a number, got {value!r}")
-        return float(value)
-    if hint is int or hint is str or hint is bool:
-        if type(value) is not hint:
-            raise ConfigError(f"{where}: expected {hint.__name__}, got {value!r}")
-        return value
+    if origin is tuple:
+        return _coerce_tuple(hint, value, where, base_dir)
     if origin is Literal:
         allowed = typing.get_args(hint)
         if value not in allowed:
             raise ConfigError(f"{where}: expected one of {list(allowed)}, got {value!r}")
         return value
-    if origin is tuple:
-        args = typing.get_args(hint)
-        if not isinstance(value, list) or len(value) != len(args):
-            raise ConfigError(f"{where}: expected a list of {len(args)} values")
-        return tuple(
-            _coerce(arg, item, f"{where}[{i}]", base_dir)
-            for i, (arg, item) in enumerate(zip(args, value, strict=True))
-        )
+    if hint is Path:
+        if not isinstance(value, str):
+            raise ConfigError(f"{where}: expected a path string")
+        path = Path(value)
+        return path if path.is_absolute() else (base_dir / path).resolve()
     if isinstance(hint, types.UnionType):
         raise ConfigError(f"{where}: union types are not supported in config")
+    return _coerce_scalar(hint, value, where)
+
+
+def _coerce_scalar(hint: Any, value: object, where: str) -> object:
+    if hint is float:
+        # YAML writes 1.0 as a float but 1 as an int; both are valid floats.
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ConfigError(f"{where}: expected a number, got {value!r}")
+        return float(value)
+    if hint in (int, str, bool):
+        if type(value) is not hint:
+            raise ConfigError(f"{where}: expected {hint.__name__}, got {value!r}")
+        return value
     raise ConfigError(f"{where}: unsupported config type {hint!r}")
+
+
+def _coerce_tuple(hint: Any, value: object, where: str, base_dir: Path) -> tuple[object, ...]:
+    """``tuple[X, ...]`` is a list of any length; ``tuple[X, Y]`` has fixed length."""
+    args = typing.get_args(hint)
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: expected a list")
+    if args[-1] is Ellipsis:
+        item_hints = [args[0]] * len(value)
+    elif len(value) == len(args):
+        item_hints = list(args)
+    else:
+        raise ConfigError(f"{where}: expected a list of {len(args)} values")
+    return tuple(
+        _coerce(item_hint, item, f"{where}[{i}]", base_dir)
+        for i, (item_hint, item) in enumerate(zip(item_hints, value, strict=True))
+    )

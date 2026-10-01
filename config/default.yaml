@@ -44,3 +44,86 @@ third_person_camera:
 logging:
   level: INFO
   format: text              # "text" (key=value) or "json"
+
+robot:
+  # Each foot: the body whose sphere geoms touch the ground (4 per foot on the
+  # G1) and the ankle joints the balance controller drives.
+  left_foot:
+    body: left_ankle_roll_link
+    ankle_pitch_joint: left_ankle_pitch_joint
+    ankle_roll_joint: left_ankle_roll_joint
+  right_foot:
+    body: right_ankle_roll_link
+    ankle_pitch_joint: right_ankle_pitch_joint
+    ankle_roll_joint: right_ankle_roll_joint
+  # No-load joint speed limits (rad/s), from Unitree's g1_29dof_rev_1_0.urdf
+  # (unitree_ros 7c40519). Rules match joint-name substrings; first match wins.
+  velocity_limits:
+    - {match: hip_roll, value: 20.0}
+    - {match: knee, value: 20.0}
+    - {match: hip, value: 32.0}           # hip pitch and yaw
+    - {match: ankle, value: 30.0}
+    - {match: waist_yaw, value: 32.0}
+    - {match: waist, value: 30.0}         # waist roll and pitch
+    - {match: wrist_pitch, value: 22.0}
+    - {match: wrist_yaw, value: 22.0}
+    - {match: "", value: 37.0}            # shoulders, elbows, wrist roll
+  # Linear torque-speed curve: full torque up to this fraction of the speed
+  # limit, falling to zero at the limit (only while the motor drives the
+  # motion; braking always gets full torque). Unitree publishes no curve;
+  # 0.5 is an assumption, see docs/control.md.
+  torque_speed_knee_fraction: 0.5
+
+control:
+  mode: balance             # passive | posture | balance (the sandbox can switch live)
+  rate_hz: 500.0            # must divide the physics rate exactly
+  # Standing posture: overrides of the reset keyframe (rad). Slightly bent
+  # knees keep the legs away from the straight-knee singularity; with
+  # hip = -a, knee = 2a, ankle = -a the feet stay flat and the torso upright.
+  standing_posture:
+    - {match: hip_pitch, value: -0.2}
+    - {match: knee, value: 0.4}
+    - {match: ankle_pitch, value: -0.2}
+  # Joint PD gains (kp N m/rad, kd N m s/rad), first match wins.
+  # "posture" holds every joint stiffly, ankles included, with no COM
+  # feedback. A stiff-ankle inverted pendulum only stands if the total ankle
+  # stiffness exceeds m g h (33 kg x 9.81 x 0.7 m = 230 N m/rad): 2 x 100 fell.
+  # Hips and knees at 200 sagged under gravity until the trunk tipped back;
+  # 400 is the softest tested value that stands and takes a 60 N push.
+  posture_gains:
+    - {match: hip, kp: 400.0, kd: 8.0}
+    - {match: knee, kp: 400.0, kd: 8.0}
+    - {match: ankle, kp: 300.0, kd: 10.0}
+    - {match: waist, kp: 150.0, kd: 4.0}
+    - {match: wrist, kp: 10.0, kd: 0.5}
+    - {match: "", kp: 40.0, kd: 1.5}      # shoulders, elbows
+  # "balance": softer legs suffice because the DCM loop regulates the COM;
+  # ankles are nearly limp, their torque comes from the centre-of-pressure
+  # command rather than a position target.
+  balance_gains:
+    - {match: hip, kp: 200.0, kd: 5.0}
+    - {match: knee, kp: 200.0, kd: 5.0}
+    - {match: ankle, kp: 10.0, kd: 1.0}
+    - {match: waist, kp: 150.0, kd: 4.0}
+    - {match: wrist, kp: 10.0, kd: 0.5}
+    - {match: "", kp: 40.0, kd: 1.5}
+  balance:
+    # DCM (capture point) feedback gain k in p = xi + (k / omega) (xi - xi_ref) (1/s).
+    dcm_gain: 3.0
+    # Centre-of-pressure commands stay this far inside the support polygon (m).
+    support_margin: 0.01
+    # Floor on the COM height used for the pendulum frequency (m).
+    min_com_height: 0.3
+    # STABLE when the DCM is within this distance of its reference (m) and the
+    # COM moves slower than stable_com_speed (m/s); otherwise RECOVERING.
+    stable_dcm_error: 0.02
+    stable_com_speed: 0.05
+
+disturbance:
+  # External pushes applied from the UI or tests: a constant horizontal force
+  # at the body's centre of mass for `duration` seconds.
+  body: torso_link
+  duration: 0.1             # s
+  small_force: 40.0         # N (4 N s): recoverable in every direction
+                            # (see docs/experiments.md for the measured limits)
+  large_force: 250.0        # N (25 N s): beyond any standing controller here

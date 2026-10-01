@@ -46,13 +46,13 @@ def run_sandbox(config: AppConfig) -> int:
     except RenderingUnavailableError as exc:
         log.error("offscreen rendering unavailable; showing status only", extra=fields(error=exc))
         session = SimulationSession(config)
-    window = MainWindow(session, config.viewer.frame_rate)
+    window = MainWindow(session, config.viewer.frame_rate, config.disturbance)
     window.show()
     return app.exec()
 
 
 def run_headless(config: AppConfig, duration: float, report_interval: float) -> int:
-    """Run the passive simulation as fast as possible and log status periodically."""
+    """Run the configured controller as fast as possible and log status periodically."""
     session = SimulationSession(config)
     sim = session.simulation
     steps_per_report = max(1, round(report_interval / sim.timestep))
@@ -68,7 +68,8 @@ def run_headless(config: AppConfig, duration: float, report_interval: float) -> 
                 base_z=status.base_height,
                 tilt_deg=status.base_tilt_deg,
                 grf_z=status.ground_force_n,
-                fallen=status.fallen,
+                balance=status.balance_status,
+                margin_m=None if status.balance is None else status.balance.stability_margin,
             ),
         )
     wall = time.perf_counter() - started

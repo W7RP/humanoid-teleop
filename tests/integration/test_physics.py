@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from humanoid_teleop.common.config import AppConfig
+from humanoid_teleop.common.errors import ModelError
 from humanoid_teleop.simulation.environment import FLOOR_GEOM, build_world_spec
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
 
@@ -49,7 +50,7 @@ def _horizontal_com_drift(config: AppConfig, timestep: float) -> float:
     """COM drift in flight under 0.2 s of large random joint torques."""
     spec = build_world_spec(config.simulation, config.scene, config.viewer)
     spec.option.timestep = timestep
-    sim = MujocoSimulation(spec.compile(), config.simulation)
+    sim = MujocoSimulation(spec.compile(), config.simulation, config.robot)
     sim.place_base(np.array([0.0, 0.0, 5.0]))
     com0 = sim.state().center_of_mass
     rng = np.random.default_rng(1)
@@ -163,7 +164,7 @@ def test_reset_restores_the_initial_state_exactly(sim: MujocoSimulation) -> None
 
 def test_simulation_is_deterministic(world_model: mujoco.MjModel, config: AppConfig) -> None:
     def run() -> np.ndarray:
-        sim = MujocoSimulation(world_model, config.simulation)
+        sim = MujocoSimulation(world_model, config.simulation, config.robot)
         limits = sim.robot.torque_limits
         for k in range(1000):
             sim.set_joint_torques(0.2 * limits * np.sin(0.01 * k + np.arange(limits.size)))
@@ -177,7 +178,7 @@ def test_reading_state_does_not_perturb_the_trajectory(
     world_model: mujoco.MjModel, config: AppConfig
 ) -> None:
     def run(observe: bool) -> np.ndarray:
-        sim = MujocoSimulation(world_model, config.simulation)
+        sim = MujocoSimulation(world_model, config.simulation, config.robot)
         for k in range(600):
             sim.set_joint_torques(0.1 * sim.robot.torque_limits * np.cos(0.02 * k))
             sim.step()
@@ -201,6 +202,49 @@ def test_fall_flag_uses_height_and_tilt(sim: MujocoSimulation) -> None:
     pitched_20_deg = np.array([np.cos(np.radians(10)), 0.0, np.sin(np.radians(10)), 0.0])
     sim.place_base(np.array([0.0, 0.0, standing_height]), pitched_20_deg)
     assert not sim.is_fallen()
+
+
+def test_motors_cannot_drive_a_joint_past_its_speed_limit(sim: MujocoSimulation) -> None:
+    sim.place_base(np.array([0.0, 0.0, 5.0]))
+    i = sim.robot.joint_index("left_shoulder_yaw_joint")
+    limit = sim.motors.velocity_limits[i]
+    torque = np.zeros(sim.robot.num_joints)
+    torque[i] = sim.robot.joints[i].torque_limit
+    sim.set_joint_torques(torque)
+    peak = 0.0
+    for _ in range(_seconds(sim, 0.15)):
+        sim.step()
+        peak = max(peak, abs(sim.state().joint_velocities[i]))
+    # Without the torque-speed curve this light link would exceed 100 rad/s.
+    assert 0.9 * limit < peak <= 1.02 * limit
+
+
+def test_push_changes_momentum_by_its_impulse(sim: MujocoSimulation) -> None:
+    sim.place_base(np.array([0.0, 0.0, 5.0]))
+    force, duration = 100.0, 0.1
+    sim.apply_push("torso_link", np.array([force, 0.0, 0.0]), duration)
+    sim.step(_seconds(sim, duration) + 10)
+    com_velocity = sim.state().center_of_mass_velocity
+    assert com_velocity[0] == pytest.approx(force * duration / sim.robot.total_mass, rel=1e-3)
+    # Sideways drift is only the integrator's O(dt) momentum error (see docs).
+    assert com_velocity[1] == pytest.approx(0.0, abs=1e-4)
+
+
+def test_push_rejects_unknown_bodies_and_zero_duration(sim: MujocoSimulation) -> None:
+    with pytest.raises(ModelError):
+        sim.apply_push("tail", np.zeros(3), 0.1)
+    with pytest.raises(ValueError, match="duration"):
+        sim.apply_push("torso_link", np.zeros(3), 0.0)
+
+
+def test_feet_report_contact_and_share_the_weight(sim: MujocoSimulation) -> None:
+    sim.step(_seconds(sim, 0.3))
+    left, right = sim.state().feet
+    assert left.in_contact and right.in_contact
+    assert left.contact_points.shape == (4, 3)
+    assert left.normal_force + right.normal_force == pytest.approx(
+        sim.state().ground_reaction_force[2], rel=0.02
+    )
 
 
 def test_place_base_moves_robot_and_zeroes_velocity(sim: MujocoSimulation) -> None:

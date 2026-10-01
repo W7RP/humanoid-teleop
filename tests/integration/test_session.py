@@ -6,6 +6,7 @@ import pytest
 
 from humanoid_teleop.app.session import SimulationSession
 from humanoid_teleop.common.config import AppConfig
+from humanoid_teleop.visualization.ui.status_format import status_rows
 
 
 @pytest.fixture
@@ -38,6 +39,7 @@ def test_speed_scales_simulated_time(session: SimulationSession) -> None:
 def test_fall_is_reported_once_and_reset_recovers(
     session: SimulationSession, caplog: pytest.LogCaptureFixture
 ) -> None:
+    session.mode = "passive"
     with caplog.at_level(logging.WARNING):
         session.advance(1500)
         session.advance(500)
@@ -53,3 +55,13 @@ def test_fall_is_reported_once_and_reset_recovers(
 
 def test_session_without_renderer_returns_no_frame(session: SimulationSession) -> None:
     assert session.render_third_person() is None
+
+
+def test_status_rows_keep_their_order_before_and_after_control_runs(
+    session: SimulationSession,
+) -> None:
+    before = [row.key for row in status_rows(session.status())]
+    session.advance(10)
+    after = [row.key for row in status_rows(session.status())]
+    assert before == after
+    assert {"balance", "margin", "cop", "recovery"} <= set(after)
