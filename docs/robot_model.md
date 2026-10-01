@@ -34,6 +34,11 @@ useful reference.
 
 `python -m humanoid_teleop info` prints every joint with its range and torque limit.
 
+The feet are named in the config (`robot.left_foot`, `robot.right_foot`): the
+bodies whose sphere geoms touch the ground, and their ankle joints. The
+simulation reports contact points, contact state and normal force for each
+foot, and the balance controller drives those ankle joints.
+
 ## Changes applied at load time
 
 The vendored XML is never edited. `simulation/robot.py` and
@@ -62,11 +67,16 @@ when it is loaded:
 These are deliberate simplifications or properties of the upstream model, and
 they bound how realistic the results can be:
 
-- **No motor model.** Torque is limited only by a constant per-joint bound.
-  Real actuators have a torque-speed curve, a velocity limit, current
-  dynamics and gearbox friction. In the passive tests a forearm reaches
-  44 rad/s, faster than the real motor could drive it. A velocity-dependent
-  torque limit belongs in the joint controller (Milestone 2).
+- **A simple motor model.** Torque is limited by a linear torque-speed curve
+  built from Unitree's URDF speed limits (see [control.md](control.md#motor-model)).
+  The knee of that curve is assumed, and there are no current dynamics, gearbox
+  friction or thermal limits.
+- **Ankle torque limit uncertain.** Menagerie's MJCF, which this project uses,
+  gives the ankles and waist roll/pitch 50 N·m. Unitree's own
+  `g1_29dof_rev_1_0.urdf` lists 35 N·m for the same joints. The hardest
+  recovered push (89 N forward) peaks at 26 N·m at the ankles. That is under
+  both figures, so the difference hasn't decided any result yet, but it leaves
+  less headroom than the model suggests.
 - **Uniform joint parameters.** Every joint has the same armature (0.01 kg m²)
   and Coulomb friction (0.3 N m). The MJX variant uses per-joint armature
   values derived from the motor specs.

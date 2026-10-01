@@ -4,7 +4,7 @@ A simulated humanoid robot that a person controls with their body. A camera
 watches the operator, and the robot works out what they *mean*: look over
 there, point at that, walk forward. It then does it under real physics.
 
-![The sandbox: a passive G1 collapsing under gravity](docs/images/sandbox_falling.png)
+![The sandbox mid-recovery: a 55 N backward push has saturated the centre of pressure at the heels](docs/images/sandbox_balance.png)
 
 ## Why it's built this way
 
@@ -36,7 +36,12 @@ teleports the robot into a pose.
   position servos are swapped for raw torque motors, so all control lives in
   this code. See [docs/robot_model.md](docs/robot_model.md).
 - **Simulation:** MuJoCo 3.14 at 2 ms steps. A thin wrapper owns the engine
-  and exposes torque commands, stepping and a ground-truth state snapshot.
+  and exposes torque commands, pushes, stepping and a ground-truth state
+  snapshot. A motor model limits torque by joint speed, using Unitree's speed
+  limits, on every physics step.
+- **Control:** joint PD at 500 Hz under a capture-point (DCM) balance
+  controller. The balance controller places the centre of pressure inside the
+  support polygon through ankle torques. See [docs/control.md](docs/control.md).
 - **Front end:** PySide6. The window draws frames and forwards clicks and
   contains no robotics logic.
 - **Engineering:** typed YAML config with no defaults hidden in code, strict
@@ -51,8 +56,8 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | # | Milestone | State |
 |---|---|---|
 | 1 | Physics sandbox: robot loads, falls, resets; third-person camera | **done** |
-| 2 | Joint PD control, standing balance | next |
-| 3 | Human pose: webcam/video, MediaPipe, filtering, skeleton | |
+| 2 | Joint PD control, standing balance, push recovery | **done** |
+| 3 | Human pose: webcam/video, MediaPipe, filtering, skeleton | next |
 | 4 | Upper-body teleoperation (retargeting + IK) | |
 | 5 | Intent layer: look, point, reach, crouch, turn, walk, run | |
 | 6 | Locomotion: gait detection, footsteps, walking controller | |
@@ -61,7 +66,45 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | 9 | Deterministic recording and replay | |
 | 10 | Robustness experiments: latency, noise, dropouts | |
 
+## What Milestone 2 showed
+
+The robot stands under three interchangeable controllers. The question was
+how much a real balance controller buys over just holding every joint stiff.
+
+| Push (100 ms on the torso) | stiff joint PD | capture-point balance |
+|---|---|---|
+| forward | 61 N | **89 N** |
+| backward | 38 N | **66 N** |
+| sideways | 122 N | 122 N |
+
+Forward, the balance controller reaches 96 % of the theoretical limit for an
+ankle-only strategy, m·ω·d ≈ 9.3 N·s. Sideways it adds nothing, and it can't:
+each foot is 6 cm wide, so ankle roll barely moves the centre of pressure, and
+the stance width does all the work. Backward is 25 % short of theory, which I
+haven't fully explained (see [docs/experiments.md](docs/experiments.md)).
+
+The controller also predicts falls. Once the capture point leaves the support
+polygon it reports FALLING, about 0.6 s before the body actually falls. A
+stepping controller will need that warning.
+
+Some things broke along the way:
+
+- **The stiff-joint baseline couldn't stand at first.** Two ankles at
+  100 N·m/rad fell backward. An inverted pendulum on stiff ankles needs more
+  than m·g·h ≈ 230 N·m/rad. Then the knees sagged under load, the trunk tipped
+  back, and the sag fed itself. Joint stiffness alone stands only once it
+  beats gravity in every joint of the chain.
+- **The motors were too strong.** In Milestone 1 a forearm reached 44 rad/s;
+  the real motor tops out at 37. A torque-speed curve now runs every physics
+  step, on the physics side, so no controller can cheat it.
+- **Balance control first ran at 1.9× real time, and physics wasn't the
+  bottleneck.** MuJoCo took 5 % of the time. The rest went to Python loops in
+  the support-polygon geometry, run at 500 Hz. Vectorizing them brought the
+  stack to 3× real time.
+
 ## What Milestone 1 showed
+
+![Passive G1 collapsing](docs/images/sandbox_falling.png)
 
 With zero torque the robot folds at the hips and is down in about 0.6 s. Once
 it settles, the floor carries 327.1 N, which is m·g for 33.34 kg. The tests
@@ -97,13 +140,18 @@ notes (including WSL and ROS environment quirks) are in
 
 ## Known limitations
 
-- There is no controller yet (Milestone 2), so the robot can only fall.
-- Actuators are ideal torque sources with a fixed limit. There is no
-  torque-speed curve or motor dynamics.
+- Balance uses ankle torques only: no hip strategy and no stepping, so
+  sideways balance relies on stance width alone.
+- Controllers read ground-truth state from the simulator until the sensor and
+  estimation milestone.
+- The motor model is a linear torque-speed curve with an assumed knee. There
+  are no current dynamics or gearbox friction.
 - The 29-DOF G1 has rigid hands, and its feet touch the ground through eight
   contact points.
+- The pure-Python control loop runs at about 3× real time headless.
 
-More detail is in [docs/robot_model.md](docs/robot_model.md).
+More detail is in [docs/control.md](docs/control.md) and
+[docs/robot_model.md](docs/robot_model.md).
 
 ## License
 

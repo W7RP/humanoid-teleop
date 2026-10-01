@@ -30,35 +30,44 @@ Planned package layout (packages are created when their milestone starts):
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestone 1)
+## What exists (Milestones 1–2)
 
 ```text
-__main__.py (CLI)
-   │
-   ▼
-app/application.py ──► app/session.py ──► app/realtime.py
-   │                      │   │
-   │                      │   └──► visualization/cameras.py   (MjData ─► RGB array)
+__main__.py (CLI)            experiments/push_recovery.py
+   │                                  │
+   ▼                                  ▼
+app/application.py ──► app/session.py ──► app/control_loop.py ──► control/controller.py
+   │                      │   │   │                                   │
+   │                      │   │   └──► app/realtime.py                ├──► control/balance.py ──► control/support.py
+   │                      │   └──► visualization/cameras.py           └──► control/joint_controller.py
+   │                      │        visualization/overlays.py
    │                      ▼
-   │               simulation/mujoco_sim.py ──► simulation/robot.py
-   │                      │                          ▲
+   │               simulation/mujoco_sim.py ──► simulation/actuators.py (motor model)
+   │                      │                ──► simulation/robot.py
    │                      └──► simulation/environment.py
    ▼
-visualization/ui/main_window.py   (Qt: displays frames + status, forwards clicks)
+visualization/ui/main_window.py ──► ui/balance_view.py, ui/status_format.py
 
-common/{config, errors, logging, math, paths}   ◄── used by all of the above
+common/{config, types, joint_rules, errors, logging, math, paths}   ◄── used by all of the above
 ```
 
 ### Dependency rules
 
-- `common` depends on nothing in the project.
-- `simulation` depends only on `common`. It knows nothing about cameras,
-  UI, or (later) perception and control.
-- `visualization.cameras` reads `MjData` but never writes it.
+- `common` depends on nothing in the project. It holds the data types that
+  cross layers: `RobotDescription`, `RobotState` and `FootState`.
+- `simulation` depends only on `common`. It knows nothing about cameras, UI or
+  controllers.
+- `control` depends only on `common`. Controllers take a `RobotState` and
+  return torques. They never touch MuJoCo, so in Milestone 8 the state can come
+  from an estimator instead of the simulator without changing them.
+- `visualization.cameras` and `visualization.overlays` read `MjData` and the
+  balance assessment, but never write physics state.
 - `visualization.ui` holds no robotics logic. Each timer tick it tells the
   session how much wall time passed, then draws what the session returns.
-- `app` composes the layers. Later milestones add the controller here, between
-  `SimulationSession.advance` and `MujocoSimulation.set_joint_torques`.
+  Status text is built by `status_format.py`, a pure function that is tested
+  without Qt.
+- `app` composes the layers. `ControlLoop` is the one place where sensing,
+  control and actuation meet.
 
 The config schema lives in `common/config.py`, not in `app/`, so the
 simulation layer can take its typed config sections without importing from
@@ -70,15 +79,21 @@ the application layer that sits above it.
 Qt timer (60 Hz) ─► MainWindow._on_tick(wall_dt)
                       └─► SimulationSession.tick(wall_dt)
                             ├─ RealTimeStepper.steps_for(wall_dt) ─► n   (n ≤ max_steps_per_frame)
-                            └─ advance(n): repeat n times
-                                  set_joint_torques(τ)   (M1: τ = 0)
-                                  mj_step                (2 ms)
-                      └─► render third-person view ─► QImage
-                      └─► SessionStatus ─► status panel
+                            └─ ControlLoop.run(n): repeat n times
+                                  every control period (500 Hz = every step):
+                                      state = sim.state()
+                                      output = controller.compute(state)  ─► torques, balance assessment
+                                      sim.set_joint_torques(output.torques)
+                                      session monitor: fall / status transitions, recovery timing
+                                  sim.step():  motor torque-speed limit, external pushes, mj_step (2 ms)
+                      └─► render third-person view + balance markers ─► QImage
+                      └─► SessionStatus ─► status panel, top-view support polygon
 ```
 
-Commands such as `headless` call `advance(n)` directly, so they run as fast
-as the CPU allows (about 30× real time in passive mode).
+Commands such as `headless` and the experiments call `advance(n)` directly,
+so they run as fast as the CPU allows: about 30× real time with the passive
+controller and 3× with the balance controller, whose pure-Python geometry
+dominates the cost.
 
 ## Design decisions
 
@@ -90,8 +105,15 @@ control.
 
 **Control happens in the project's code, not inside the engine.** Actuators
 are pure torque motors (see [robot_model.md](robot_model.md)). The PD loop
-added in Milestone 2 is ordinary, testable Python, so the sensing latency,
-noise and saturation it suffers can be injected and measured later.
+and balance controller are ordinary, testable Python, so the sensing latency,
+noise and saturation they suffer can be injected and measured later. The
+controllers are described in [control.md](control.md).
+
+**Hardware limits live on the physics side.** The motor torque-speed envelope
+is applied in `MujocoSimulation.step`, every physics step. A controller can
+ask for anything; the motors deliver what they physically can. External pushes
+also enter there, through MuJoCo's applied-force array, for a fixed number of
+steps.
 
 **Consistent state snapshots.** After `mj_step`, MuJoCo has already integrated
 `qpos`/`qvel`, but derived quantities (`subtree_com`, contacts, constraint
@@ -152,4 +174,5 @@ It ignores yaw, as a tilt measure should.
 tilted more than 60° (both configurable). Height alone missed the robot
 jackknifing at the hips, with the pelvis still 0.63 m up but pitched 90°.
 This is a ground-truth label for tests and display, not a balance controller
-input.
+input. The controller's own prediction is the FALLING status (capture point
+outside the support polygon), which comes about 0.6 s earlier.
