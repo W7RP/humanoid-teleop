@@ -1,0 +1,55 @@
+"""Offscreen rendering of simulation views into RGB arrays.
+
+Rendering is read-only with respect to physics: it consumes ``MjData`` and
+never modifies it. Views are plain numpy images so any front end (Qt, files,
+tests) can display them.
+"""
+
+from __future__ import annotations
+
+import mujoco
+import numpy as np
+from numpy.typing import NDArray
+
+from humanoid_teleop.common.config import ThirdPersonCameraConfig
+from humanoid_teleop.common.errors import ModelError, RenderingUnavailableError
+
+RgbImage = NDArray[np.uint8]
+
+
+def third_person_camera(model: mujoco.MjModel, config: ThirdPersonCameraConfig) -> mujoco.MjvCamera:
+    """A camera that follows ``config.body`` at a fixed distance and angle."""
+    body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, config.body)
+    if body_id < 0:
+        raise ModelError(f"third-person camera target body {config.body!r} not found")
+    camera = mujoco.MjvCamera()
+    camera.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+    camera.trackbodyid = body_id
+    camera.distance = config.distance
+    camera.azimuth = config.azimuth
+    camera.elevation = config.elevation
+    return camera
+
+
+class OffscreenRenderer:
+    """Renders views of one model at a fixed resolution."""
+
+    def __init__(self, model: mujoco.MjModel, width: int, height: int) -> None:
+        try:
+            self._renderer = mujoco.Renderer(model, height=height, width=width)
+        except Exception as exc:  # GL context creation raises backend-specific types
+            raise RenderingUnavailableError(
+                f"could not create an OpenGL context for offscreen rendering: {exc}"
+            ) from exc
+
+    def render(self, data: mujoco.MjData, camera: mujoco.MjvCamera | str) -> RgbImage:
+        self._renderer.update_scene(data, camera=camera)
+        image: RgbImage = self._renderer.render()
+        return image
+
+    @property
+    def scene(self) -> mujoco.MjvScene:
+        return self._renderer.scene
+
+    def close(self) -> None:
+        self._renderer.close()

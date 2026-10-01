@@ -1,0 +1,124 @@
+"""Entry points that assemble a session and hand it to a front end."""
+
+from __future__ import annotations
+
+import logging
+import math
+import signal
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import mujoco
+import mujoco.viewer
+
+from humanoid_teleop.app.session import SimulationSession
+from humanoid_teleop.common.config import AppConfig
+from humanoid_teleop.common.errors import RenderingUnavailableError
+from humanoid_teleop.common.logging import fields
+from humanoid_teleop.visualization.cameras import OffscreenRenderer
+
+log = logging.getLogger(__name__)
+
+
+def _renderer_factory(config: AppConfig) -> Callable[[mujoco.MjModel], OffscreenRenderer]:
+    def make(model: mujoco.MjModel) -> OffscreenRenderer:
+        return OffscreenRenderer(model, config.viewer.width, config.viewer.height)
+
+    return make
+
+
+def run_sandbox(config: AppConfig) -> int:
+    """Interactive PySide6 window."""
+    # Imported here so headless commands never load Qt.
+    from PySide6.QtWidgets import QApplication
+
+    from humanoid_teleop.visualization.ui.main_window import MainWindow
+
+    app = QApplication(sys.argv[:1])
+    # Ctrl+C in the terminal: a KeyboardInterrupt raised inside a Qt slot is
+    # printed and swallowed, so quit explicitly. The handler runs on the next
+    # Python callback, which the window's refresh timer provides.
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    try:
+        session = SimulationSession(config, renderer_factory=_renderer_factory(config))
+    except RenderingUnavailableError as exc:
+        log.error("offscreen rendering unavailable; showing status only", extra=fields(error=exc))
+        session = SimulationSession(config)
+    window = MainWindow(session, config.viewer.frame_rate)
+    window.show()
+    return app.exec()
+
+
+def run_headless(config: AppConfig, duration: float, report_interval: float) -> int:
+    """Run the passive simulation as fast as possible and log status periodically."""
+    session = SimulationSession(config)
+    sim = session.simulation
+    steps_per_report = max(1, round(report_interval / sim.timestep))
+    total_steps = math.ceil(duration / sim.timestep)
+    started = time.perf_counter()
+    for done in range(0, total_steps, steps_per_report):
+        session.advance(min(steps_per_report, total_steps - done))
+        status = session.status()
+        log.info(
+            "status",
+            extra=fields(
+                t=status.sim_time,
+                base_z=status.base_height,
+                tilt_deg=status.base_tilt_deg,
+                grf_z=status.ground_force_n,
+                fallen=status.fallen,
+            ),
+        )
+    wall = time.perf_counter() - started
+    log.info(
+        "headless run complete",
+        extra=fields(sim_time=sim.time, wall_s=wall, speedup=sim.time / max(wall, 1e-9)),
+    )
+    return 0
+
+
+def run_snapshot(config: AppConfig, sim_time: float, output: Path) -> int:
+    """Simulate passively until ``sim_time`` and save the third-person view as PNG."""
+    from PySide6.QtGui import QImage
+
+    session = SimulationSession(config, renderer_factory=_renderer_factory(config))
+    sim = session.simulation
+    session.advance(round(sim_time / sim.timestep))
+    frame = session.render_third_person()
+    session.close()
+    if frame is None:
+        raise RenderingUnavailableError("snapshot session has no renderer")
+    height, width, _ = frame.shape
+    image = QImage(frame.data, width, height, 3 * width, QImage.Format.Format_RGB888)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if not image.save(str(output)):
+        log.error("could not write snapshot", extra=fields(path=output))
+        return 1
+    log.info("snapshot written", extra=fields(path=output, sim_time=sim.time))
+    return 0
+
+
+def run_native_viewer(config: AppConfig) -> int:
+    """MuJoCo's own viewer: useful for poking the passive robot with the mouse.
+
+    Double-click a body, then Ctrl + right-drag to apply a force to it.
+    """
+    session = SimulationSession(config)
+    sim = session.simulation
+    frame_period = 1.0 / config.viewer.frame_rate
+    session.start()
+    with mujoco.viewer.launch_passive(sim.model, sim.data) as viewer:
+        last = time.perf_counter()
+        try:
+            while viewer.is_running():
+                now = time.perf_counter()
+                with viewer.lock():
+                    session.tick(now - last)
+                last = now
+                viewer.sync()
+                time.sleep(max(0.0, frame_period - (time.perf_counter() - now)))
+        except KeyboardInterrupt:
+            log.info("viewer interrupted")
+    return 0
