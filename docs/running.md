@@ -31,6 +31,10 @@ All commands take `--config path/to/config.yaml` (default
 | `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png` | Simulates to the given time and saves the third-person view |
 | `uv run python -m humanoid_teleop info` | Prints the robot's joints, ranges and torque limits |
 | `uv run python -m humanoid_teleop.experiments.push_recovery` | Push-recovery experiment (about 1 min). Add `--output outputs/push.csv` to save the table |
+| `uv run python -m humanoid_teleop fetch-models` | Download the MediaPipe pose model (9 MB) and verify its checksum. Needed once, for anything that uses a camera or video |
+| `uv run python -m humanoid_teleop pose [--source SPEC] [--filter KIND]` | Human-pose window: video with skeleton overlay, body-frame skeleton, joint angles, pipeline stats. `SPEC` is `webcam:N`, a video file, an image folder, a stream URL or `synthetic:<motion>` |
+| `uv run python -m humanoid_teleop pose --headless --source SPEC --max-frames N` | The same pipeline without a window; logs angles and throughput |
+| `uv run python -m humanoid_teleop.experiments.filter_tradeoff` | Jitter-versus-lag comparison of the temporal filters (a few seconds) |
 
 The robot starts in the standing posture under the controller named by
 `control.mode` (default `balance`). In the sandbox:
@@ -54,9 +58,14 @@ scripts/check.sh -k fall  # extra arguments go to pytest
 ```
 
 The tests need no webcam or display. Qt runs on its `offscreen` platform.
+Tests marked `mediapipe` run the real pose model on the clips in
+`tests/fixtures/media/`, and skip themselves if `fetch-models` hasn't been run.
 Rendering tests skip themselves if no OpenGL context can be created.
 
 ## Platform notes
+
+- **Webcams under WSL2.** WSL exposes no cameras until a USB camera is
+  attached with usbipd-win; see [perception.md](perception.md#webcams-under-wsl2).
 
 - **Offscreen rendering backend.** MuJoCo picks its GL backend from
   `MUJOCO_GL`, defaulting to GLFW. Under WSLg, GLFW works (through Mesa's

@@ -42,6 +42,10 @@ teleports the robot into a pose.
 - **Control:** joint PD at 500 Hz under a capture-point (DCM) balance
   controller. The balance controller places the centre of pressure inside the
   support polygon through ankle torques. See [docs/control.md](docs/control.md).
+- **Perception:** MediaPipe Pose behind the project's own pose types, a
+  synthetic pose source with exact ground truth for testing, pluggable
+  temporal filters, and a body-frame human skeleton with joint angles. See
+  [docs/perception.md](docs/perception.md).
 - **Front end:** PySide6. The window draws frames and forwards clicks and
   contains no robotics logic.
 - **Engineering:** typed YAML config with no defaults hidden in code, strict
@@ -57,14 +61,47 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 |---|---|---|
 | 1 | Physics sandbox: robot loads, falls, resets; third-person camera | **done** |
 | 2 | Joint PD control, standing balance, push recovery | **done** |
-| 3 | Human pose: webcam/video, MediaPipe, filtering, skeleton | next |
-| 4 | Upper-body teleoperation (retargeting + IK) | |
+| 3 | Human pose: webcam/video, MediaPipe, filtering, skeleton | **done** |
+| 4 | Upper-body teleoperation (retargeting + IK) | next |
 | 5 | Intent layer: look, point, reach, crouch, turn, walk, run | |
 | 6 | Locomotion: gait detection, footsteps, walking controller | |
 | 7 | Robot first-person and split views | |
 | 8 | Simulated sensors and state estimation | |
 | 9 | Deterministic recording and replay | |
 | 10 | Robustness experiments: latency, noise, dropouts | |
+
+## What Milestone 3 showed
+
+![Pose window on a CC0 sign-language clip: upper-body skeleton, joint angles, pipeline stats](docs/images/pose_signer.png)
+
+A camera, a video file, a folder of images or a synthetic figure goes in, and
+a normalized skeleton comes out: body-frame positions, the person's own
+proportions, and joint angles with "not observable" where the camera can't
+tell. Processing takes about 11 ms per frame on the CPU, at 30 fps. Nothing is
+connected to the robot yet.
+
+Most of the design came from the test footage:
+
+- **The first real clip produced no skeleton at all.** The signer is filmed
+  from the waist up, and the body frame needed the hips. Since that's exactly
+  how someone sits in front of a webcam, there is now an upper-body mode.
+  Its frame comes from the shoulder line and the camera's vertical, and it
+  reports torso pitch as unknown instead of guessing.
+- **An arm raised 150° sideways read as "flexion 180°".** Splitting a
+  direction into forward and sideways angles breaks above the shoulder.
+  Shoulders now report elevation and the plane of the raise.
+- **The textbook filter setting lagged 90 ms.** MediaPipe's landmarks turned
+  out to jitter only about 1 mm on clean video. Measured against ground truth
+  at several noise levels, the common One Euro setting was worse than no filter
+  on moving limbs. The new default cuts jitter 2–3× at webcam-like
+  noise for at most 20 ms of lag
+  ([docs/experiments.md](docs/experiments.md#filter-trade-off-milestone-3)).
+- **A "jumping jack" clip from Wikimedia turned out to be an ant.** It is now
+  the no-person test case.
+
+The synthetic figure checks every angle to 1e-6°, and the real clips check the
+behaviour: the signing arm stays bent and raised, and the squat's knee goes
+from 5° to over 70° and back.
 
 ## What Milestone 2 showed
 
@@ -140,6 +177,9 @@ notes (including WSL and ROS environment quirks) are in
 
 ## Known limitations
 
+- Perception tracks one person, and depth (toward or away from the camera) is
+  its least reliable axis. The live webcam path hasn't run against a real
+  camera yet: WSL needs usbipd to see one.
 - Balance uses ankle torques only: no hip strategy and no stepping, so
   sideways balance relies on stance width alone.
 - Controllers read ground-truth state from the simulator until the sensor and

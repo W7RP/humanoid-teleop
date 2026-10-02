@@ -23,14 +23,14 @@ Planned package layout (packages are created when their milestone starts):
 | `visualization/` | offscreen rendering, cameras, Qt front end | 1 (third person), 7 (first person) |
 | `app/` | wiring: sessions, real-time pacing, entry points | 1 |
 | `control/` | joint PD/torque control, standing balance | 2 |
-| `perception/` | video sources, MediaPipe wrapper, temporal filters | 3 |
-| `motion/` | human skeleton normalization, gait detection, intent | 3, 5, 6 |
+| `perception/` | video sources, MediaPipe wrapper, synthetic poses, temporal filters | 3 |
+| `motion/` | human skeleton normalization (3); gait detection and intent (5, 6) | 3, 5, 6 |
 | `retargeting/` | human-to-robot mapping, inverse kinematics | 4 |
 | `locomotion/` | footstep planning, gait controller | 6 |
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestones 1–2)
+## What exists (Milestones 1–3)
 
 ```text
 __main__.py (CLI)            experiments/push_recovery.py
@@ -51,12 +51,32 @@ visualization/ui/main_window.py ──► ui/balance_view.py, ui/status_format.p
 common/{config, types, joint_rules, errors, logging, math, paths}   ◄── used by all of the above
 ```
 
+The human side (Milestone 3) is a separate chain, not yet connected to the
+robot. [perception.md](perception.md) describes it:
+
+```text
+__main__.py pose ──► app/application.py ──► app/perception_runner.py (thread)
+                                                  │
+                                                  ▼
+                                        app/perception_pipeline.py
+                          ┌───────────────────────┼─────────────────────────┐
+                          ▼                       ▼                         ▼
+   perception/pose_source.py ◄─ video_source.py   perception/temporal_filter.py   motion/normalization.py
+                     ▲          pose_estimator.py (MediaPipe)                  motion/human_skeleton.py
+                     └───────── synthetic.py
+visualization/ui/pose_window.py ──► ui/skeleton_view.py, ui/pose_format.py, visualization/pose_overlay.py
+```
+
 ### Dependency rules
 
 - `common` depends on nothing in the project. It holds the data types that
   cross layers: `RobotDescription`, `RobotState` and `FootState`.
 - `simulation` depends only on `common`. It knows nothing about cameras, UI or
   controllers.
+- `perception` depends only on `common` and never mentions the robot.
+  MediaPipe types stay inside `perception/pose_estimator.py`; everything else
+  sees the project's own `PoseFrame`.
+- `motion` depends on `common` and `perception.pose_types`.
 - `control` depends only on `common`. Controllers take a `RobotState` and
   return torques. They never touch MuJoCo, so in Milestone 8 the state can come
   from an estimator instead of the simulator without changing them.
@@ -127,6 +147,15 @@ reading the state does not perturb it.
 typed dataclasses in `common/config.py` declare structure only, with no
 default values. Loading rejects unknown keys (typos), missing keys and wrong
 types. Relative paths resolve against the config file's directory.
+
+**Perception runs on its own thread and keeps only the latest result.** Pose
+estimation takes about 10 ms per frame, and a webcam produces frames whether or
+not anyone is ready for them. `PerceptionRunner` runs the pipeline on a
+background thread and publishes only the newest result, so consumers never
+work through a backlog of stale poses. Recorded sources are paced to their own
+timestamps, so a video plays at real speed. Its smoothed statistics (frame
+rate, processing time, latency, detection rate) are the perception metrics
+shown in the UI.
 
 **Real-time pacing drops backlog, never bursts.** `RealTimeStepper` carries
 fractional steps between frames, so simulated time tracks wall time × speed.

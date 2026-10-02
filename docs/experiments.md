@@ -63,3 +63,54 @@ begins. The fall flag trips 0.6 s after that.
 These thresholds back the scenario tests in
 `tests/integration/test_balance_scenarios.py`. The tests push about 10 N inside
 the measured limits on each side.
+
+## Filter trade-off (Milestone 3)
+
+**Question:** how much landmark jitter does each temporal filter remove, and
+how much lag does it add, on arm and leg motion?
+
+**Method** (`python -m humanoid_teleop.experiments.filter_tradeoff`): the
+synthetic figure performs `wave` (an arm waving overhead) and `walk` (walking
+in place: knee lifts and arm swing) for 8 s at 30 fps. Gaussian noise is added
+to the metric landmarks, plus the matching amount in image space. The noisy
+stream goes through each filter, and three measurements are taken on the
+elbows, wrists, knees and ankles against ground truth:
+
+- **error:** RMS distance (mm);
+- **jitter:** RMS frame-to-frame change of the error / √2 (mm), the part a
+  robot would turn into tremor;
+- **lag:** the delay that best aligns the filtered track with the truth, in
+  whole frames refined by a parabola.
+
+Results with 10 mm noise, about what a poor webcam might give (error / jitter /
+lag):
+
+| Filter | wave | walk |
+|---|---|---|
+| none | 17.2 / 17.2 / 0 | 17.2 / 17.2 / 0 |
+| exponential τ = 20 ms | 14.3 / 12.8 / 0 | 15.5 / 12.9 / 0 |
+| exponential τ = 50 ms | 12.6 / 7.0 / 31 | 28.3 / 8.7 / 32 |
+| exponential τ = 100 ms | 18.0 / 4.9 / 67 | 55.4 / 10.6 / 70 |
+| One Euro f_min 1, β 0.5 | 21.7 / 4.6 / 89 | 61.0 / 11.7 / 79 |
+| One Euro f_min 1, β 5 | 13.1 / 4.3 / 43 | 27.5 / 8.4 / 30 |
+| **One Euro f_min 1, β 20 (default)** | **10.8 / 5.8 / 20** | **16.5 / 9.1 / 0** |
+| One Euro f_min 1, β 50 | 11.9 / 7.9 / 0 | 14.5 / 10.6 / 0 |
+| One Euro f_min 3, β 20 | 11.3 / 7.4 / 0 | 15.4 / 9.6 / 0 |
+
+Across the three noise levels:
+
+- **The textbook One Euro setting is wrong for limbs.** β = 0.5 lags
+  80–90 ms. At 1 and 10 mm noise its total error is worse than no filter,
+  because lag on a fast-moving wrist outweighs the noise it removes.
+- **Exponential smoothing can't serve both motions.** A time constant that
+  steadies the wave (100 ms) triples the error on the faster knee lifts.
+- **β ≈ 20 is the balanced choice.**
+  - 10 mm: jitter falls 3× (wave) and 1.9× (walk) for at most 20 ms of lag.
+  - 30 mm: jitter roughly halves with no lag.
+  - 1 mm (MediaPipe's own level on clean footage): it adds 4–11 mm of error,
+    so `none` is better on clean, well-lit footage.
+
+These are synthetic numbers with white noise. Real estimator errors are partly
+correlated over time and sometimes jump (a limb flips to a wrong position),
+which a frame-wise low-pass handles worse. Live-webcam measurements are still
+to come.
