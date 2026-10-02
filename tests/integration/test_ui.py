@@ -6,7 +6,7 @@ from collections.abc import Iterator
 
 import pytest
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QWidget
 
 from humanoid_teleop.app.session import SimulationSession
 from humanoid_teleop.common.config import AppConfig
@@ -35,13 +35,13 @@ def window(
     win.close()
 
 
-def _label(window: MainWindow, name: str) -> QLabel:
+def _label(window: QWidget, name: str) -> QLabel:
     label = window.findChild(QLabel, name)
     assert label is not None, name
     return label
 
 
-def _button(window: MainWindow, name: str) -> QPushButton:
+def _button(window: QWidget, name: str) -> QPushButton:
     button = window.findChild(QPushButton, name)
     assert button is not None, name
     return button
@@ -89,3 +89,36 @@ def test_large_push_button_knocks_the_robot_over(
     _button(window, "pushLarge").click()
     session.advance(1500)
     assert session.status().fallen
+
+
+def test_pose_window_shows_synthetic_angles_and_switches_filter(
+    qt_app: QApplication, config: AppConfig
+) -> None:
+    from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
+    from humanoid_teleop.app.perception_runner import PerceptionRunner
+    from humanoid_teleop.visualization.ui.pose_window import PoseWindow
+
+    pipeline = PerceptionPipeline(open_pose_source("synthetic:wave", config), config, "none")
+    runner = PerceptionRunner(pipeline)
+    runner.start()
+    window = PoseWindow(
+        runner,
+        description="synthetic: wave",
+        filter_kind="none",
+        canvas_size=(640, 480),
+        confidence_threshold=0.5,
+        frame_rate=30.0,
+    )
+    try:
+        QTest.qWait(400)
+        elevation = _label(window, "angle_R arm raised")
+        assert elevation.text().strip() == "150.0°"
+        assert _label(window, "angle_L knee").text().strip() == "0.0°"
+        combo = window.findChild(QComboBox, "filterCombo")
+        assert combo is not None
+        combo.setCurrentText("one_euro")
+        QTest.qWait(200)
+        assert pipeline.filter_kind == "one_euro"
+        assert _label(window, "stat_Filter").text() == "one_euro"
+    finally:
+        window.close()

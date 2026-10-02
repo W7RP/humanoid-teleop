@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QImage, QPixmap
+from PySide6.QtGui import QCloseEvent, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -28,18 +28,12 @@ from PySide6.QtWidgets import (
 from humanoid_teleop.app.session import PushDirection, SimulationSession
 from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig
 from humanoid_teleop.common.math import yaw_angle
-from humanoid_teleop.visualization.cameras import RgbImage
 from humanoid_teleop.visualization.ui.balance_view import BalanceView
+from humanoid_teleop.visualization.ui.qt_images import to_qimage
 from humanoid_teleop.visualization.ui.status_format import Row, status_rows
 
 SPEED_CHOICES = (0.1, 0.25, 0.5, 1.0, 2.0)
 _SIDE_PANEL_WIDTH = 280
-
-
-def to_qimage(image: RgbImage) -> QImage:
-    height, width, _ = image.shape
-    # QImage borrows the buffer; copy() detaches it before the array is reused.
-    return QImage(image.data, width, height, 3 * width, QImage.Format.Format_RGB888).copy()
 
 
 class MainWindow(QMainWindow):

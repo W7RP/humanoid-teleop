@@ -94,6 +94,60 @@ class DisturbanceConfig:
 
 
 @dataclass(frozen=True)
+class PerceptionConfig:
+    default_source: str
+    model_path: Path
+    model_url: str
+    model_sha256: str
+    min_detection_confidence: float
+    min_presence_confidence: float
+    min_tracking_confidence: float
+    landmark_confidence_threshold: float
+    image_sequence_fps: float
+    loop_files: bool
+
+
+FilterKind = Literal["none", "exponential", "one_euro"]
+FILTER_KINDS: tuple[FilterKind, ...] = typing.get_args(FilterKind)
+
+
+def as_filter_kind(value: str) -> FilterKind:
+    """Validate a filter name coming from outside the config (CLI, UI)."""
+    for kind in FILTER_KINDS:
+        if kind == value:
+            return kind
+    raise ConfigError(f"unknown filter {value!r}; choose from {list(FILTER_KINDS)}")
+
+
+@dataclass(frozen=True)
+class FilterConfig:
+    kind: FilterKind
+    hold_time: float
+    exponential_time_constant: float
+    one_euro_min_cutoff: float
+    one_euro_beta: float
+    one_euro_derivative_cutoff: float
+
+
+@dataclass(frozen=True)
+class SyntheticConfig:
+    frame_rate: float
+    camera_distance: float
+    focal_length: float
+    image_width: int
+    image_height: int
+    world_noise: float
+    image_noise: float
+    seed: int
+
+
+@dataclass(frozen=True)
+class SkeletonConfig:
+    min_torso_confidence: float
+    upper_body_torso_ratio: float
+
+
+@dataclass(frozen=True)
 class SceneConfig:
     floor_size: float
     floor_friction: float
@@ -127,6 +181,10 @@ class AppConfig:
     robot: RobotConfig
     control: ControlConfig
     disturbance: DisturbanceConfig
+    perception: PerceptionConfig
+    filter: FilterConfig
+    synthetic: SyntheticConfig
+    skeleton: SkeletonConfig
     scene: SceneConfig
     viewer: ViewerConfig
     third_person_camera: ThirdPersonCameraConfig
@@ -176,6 +234,31 @@ def _validate(config: AppConfig) -> None:
     _validate_control(config.control, sim.timestep)
     if config.disturbance.duration <= 0.0:
         raise ConfigError("disturbance.duration must be positive")
+    _validate_perception(config)
+
+
+def _validate_perception(config: AppConfig) -> None:
+    perception = config.perception
+    for name in (
+        "min_detection_confidence",
+        "min_presence_confidence",
+        "min_tracking_confidence",
+        "landmark_confidence_threshold",
+    ):
+        if not 0.0 <= getattr(perception, name) <= 1.0:
+            raise ConfigError(f"perception.{name} must be in [0, 1]")
+    if perception.image_sequence_fps <= 0.0:
+        raise ConfigError("perception.image_sequence_fps must be positive")
+    smoothing = config.filter
+    if smoothing.hold_time < 0.0 or smoothing.exponential_time_constant <= 0.0:
+        raise ConfigError("filter.hold_time must be >= 0 and the time constant positive")
+    if smoothing.one_euro_min_cutoff <= 0.0 or smoothing.one_euro_derivative_cutoff <= 0.0:
+        raise ConfigError("filter one_euro cutoffs must be positive")
+    synthetic = config.synthetic
+    if synthetic.frame_rate <= 0.0 or synthetic.camera_distance <= 0.0:
+        raise ConfigError("synthetic.frame_rate and camera_distance must be positive")
+    if synthetic.world_noise < 0.0 or synthetic.image_noise < 0.0:
+        raise ConfigError("synthetic noise must be non-negative")
 
 
 def control_decimation(rate_hz: float, timestep: float) -> int:

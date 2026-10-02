@@ -15,3 +15,11 @@ class ModelError(HumanoidTeleopError):
 
 class RenderingUnavailableError(HumanoidTeleopError):
     """No OpenGL context could be created for offscreen rendering."""
+
+
+class SourceError(HumanoidTeleopError):
+    """A video or pose source could not be opened or read."""
+
+
+class PerceptionError(HumanoidTeleopError):
+    """The pose estimator could not be created or failed on a frame."""

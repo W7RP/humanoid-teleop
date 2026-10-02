@@ -13,10 +13,13 @@ from pathlib import Path
 import mujoco
 import mujoco.viewer
 
+from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
+from humanoid_teleop.app.perception_runner import PerceptionRunner
 from humanoid_teleop.app.session import SimulationSession
-from humanoid_teleop.common.config import AppConfig
+from humanoid_teleop.common.config import AppConfig, FilterKind
 from humanoid_teleop.common.errors import RenderingUnavailableError
 from humanoid_teleop.common.logging import fields
+from humanoid_teleop.perception.pose_estimator import fetch_model
 from humanoid_teleop.visualization.cameras import OffscreenRenderer
 
 log = logging.getLogger(__name__)
@@ -122,4 +125,71 @@ def run_native_viewer(config: AppConfig) -> int:
                 time.sleep(max(0.0, frame_period - (time.perf_counter() - now)))
         except KeyboardInterrupt:
             log.info("viewer interrupted")
+    return 0
+
+
+def run_pose_viewer(config: AppConfig, source: str, filter_kind: FilterKind) -> int:
+    """The human-pose window: source -> MediaPipe -> filter -> skeleton."""
+    from PySide6.QtWidgets import QApplication
+
+    from humanoid_teleop.visualization.ui.pose_window import PoseWindow
+
+    app = QApplication(sys.argv[:1])
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    pipeline = PerceptionPipeline(open_pose_source(source, config), config, filter_kind)
+    runner = PerceptionRunner(pipeline)
+    runner.start()
+    synthetic = config.synthetic
+    window = PoseWindow(
+        runner,
+        description=pipeline.source.description,
+        filter_kind=filter_kind,
+        canvas_size=(synthetic.image_width, synthetic.image_height),
+        confidence_threshold=config.perception.landmark_confidence_threshold,
+        frame_rate=config.viewer.frame_rate,
+    )
+    window.show()
+    return app.exec()
+
+
+def run_pose_headless(
+    config: AppConfig, source: str, filter_kind: FilterKind, max_frames: int | None
+) -> int:
+    """Process a pose source as fast as possible and log detection and angles."""
+    pipeline = PerceptionPipeline(open_pose_source(source, config), config, filter_kind)
+    frames = detected = skeletons = 0
+    started = time.perf_counter()
+    try:
+        while max_frames is None or frames < max_frames:
+            result = pipeline.step()
+            if result is None:
+                break
+            frames += 1
+            detected += result.raw.detected
+            if result.skeleton is not None:
+                skeletons += 1
+                if frames % 30 == 1:
+                    angles = {
+                        k: round(math.degrees(v), 1)
+                        for k, v in result.skeleton.angles.as_dict().items()
+                        if not math.isnan(v)
+                    }
+                    log.info("skeleton", extra=fields(t=result.raw.timestamp, **angles))
+    finally:
+        pipeline.close()
+    wall = time.perf_counter() - started
+    log.info(
+        "pose run complete",
+        extra=fields(
+            frames=frames,
+            detected=detected,
+            skeletons=skeletons,
+            fps=frames / max(wall, 1e-9),
+        ),
+    )
+    return 0
+
+
+def fetch_models(config: AppConfig) -> int:
+    fetch_model(config.perception)
     return 0

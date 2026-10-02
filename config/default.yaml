@@ -127,3 +127,57 @@ disturbance:
   small_force: 40.0         # N (4 N s): recoverable in every direction
                             # (see docs/experiments.md for the measured limits)
   large_force: 250.0        # N (25 N s): beyond any standing controller here
+
+perception:
+  # Pose source when none is given on the command line. Forms:
+  #   webcam:0            camera index (live)
+  #   http://..., rtsp:// network stream (live)
+  #   path/to/video.mp4   video file
+  #   path/to/frames/     directory of images (image sequence)
+  #   synthetic:<motion>  generated poses with known angles (no camera, no model)
+  default_source: synthetic:wave
+  # MediaPipe Pose Landmarker "full" model, version 1 (Apache-2.0). Fetched by
+  # `python -m humanoid_teleop fetch-models` and verified against the checksum.
+  model_path: ../models/mediapipe/pose_landmarker_full.task
+  model_url: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
+  model_sha256: 5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1
+  min_detection_confidence: 0.5
+  min_presence_confidence: 0.5
+  min_tracking_confidence: 0.5
+  # Landmarks below this confidence are treated as missing by the filter and
+  # the skeleton (their last good value is held or the angle is unknown).
+  landmark_confidence_threshold: 0.5
+  image_sequence_fps: 30.0
+  loop_files: true
+
+filter:
+  kind: one_euro            # none | exponential | one_euro
+  # Keep the last pose this long when detection drops out (s), then report none.
+  hold_time: 0.25
+  # Exponential smoothing: alpha = 1 - exp(-dt / time_constant).
+  exponential_time_constant: 0.08
+  # One Euro filter (Casiez, Roussel & Vogel, CHI 2012): cutoff = min_cutoff + beta |velocity|.
+  # Chosen with experiments/filter_tradeoff.py (docs/perception.md): at 10 mm
+  # landmark noise it cuts limb jitter ~2-3x for <= 20 ms lag. The common
+  # beta = 0.5 lagged 80-90 ms on arm and leg motion.
+  one_euro_min_cutoff: 1.0
+  one_euro_beta: 20.0
+  one_euro_derivative_cutoff: 1.0
+
+synthetic:
+  # A stick-figure human facing a virtual pinhole camera, for tests and demos.
+  frame_rate: 30.0
+  camera_distance: 2.5      # m from the camera to the hips
+  focal_length: 0.8         # focal length / image width
+  image_width: 640
+  image_height: 480
+  world_noise: 0.0          # std of Gaussian noise on metric landmarks (m)
+  image_noise: 0.0          # std of noise on normalized image landmarks
+  seed: 0
+
+skeleton:
+  # Shoulders (and hips, for the full-body frame) must reach this confidence.
+  min_torso_confidence: 0.5
+  # Upper-body mode (hips out of view, e.g. at a desk): the hip midpoint is
+  # placed this many shoulder widths below the shoulders. Adults are ~1.3.
+  upper_body_torso_ratio: 1.3

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
-from humanoid_teleop.common.config import AppConfig, load_config
+from humanoid_teleop.common.config import AppConfig, as_filter_kind, load_config
 from humanoid_teleop.common.errors import HumanoidTeleopError
 from humanoid_teleop.common.logging import configure_logging
 
@@ -24,6 +25,18 @@ def _parser() -> argparse.ArgumentParser:
     headless = commands.add_parser("headless", help="run without graphics, logging status")
     headless.add_argument("--duration", type=float, default=3.0, help="sim seconds")
     headless.add_argument("--report-interval", type=float, default=0.25, help="sim seconds")
+
+    pose = commands.add_parser("pose", help="human pose viewer (camera, video or synthetic)")
+    pose.add_argument(
+        "--source",
+        help="webcam:N, a video file, an image directory, a stream URL or synthetic:<motion> "
+        "(default: perception.default_source)",
+    )
+    pose.add_argument("--filter", help="none | exponential | one_euro (default: filter.kind)")
+    pose.add_argument("--headless", action="store_true", help="no window: log results")
+    pose.add_argument("--max-frames", type=int, help="headless: stop after this many frames")
+
+    commands.add_parser("fetch-models", help="download and verify the pose model")
 
     snapshot = commands.add_parser("snapshot", help="render the third-person view to PNG")
     snapshot.add_argument("--time", type=float, default=0.0, help="sim seconds to run first")
@@ -48,27 +61,38 @@ def _print_info(config: AppConfig) -> int:
     return 0
 
 
+def _run_pose(config: AppConfig, args: argparse.Namespace) -> int:
+    from humanoid_teleop.app import application
+
+    source = args.source or config.perception.default_source
+    kind = as_filter_kind(args.filter or config.filter.kind)
+    if args.headless:
+        return application.run_pose_headless(config, source, kind, args.max_frames)
+    return application.run_pose_viewer(config, source, kind)
+
+
+def _dispatch(command: str, config: AppConfig, args: argparse.Namespace) -> int:
+    # Imported here so that `info` and argument errors never load Qt or MediaPipe.
+    from humanoid_teleop.app import application
+
+    handlers: dict[str, Callable[[], int]] = {
+        "sandbox": lambda: application.run_sandbox(config),
+        "viewer": lambda: application.run_native_viewer(config),
+        "info": lambda: _print_info(config),
+        "headless": lambda: application.run_headless(config, args.duration, args.report_interval),
+        "pose": lambda: _run_pose(config, args),
+        "fetch-models": lambda: application.fetch_models(config),
+        "snapshot": lambda: application.run_snapshot(config, args.time, args.output),
+    }
+    return handlers[command]()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         config = load_config(args.config)
         configure_logging(args.log_level or config.logging.level, config.logging.format)
-
-        from humanoid_teleop.app import application
-
-        match args.command:
-            case "sandbox":
-                return application.run_sandbox(config)
-            case "viewer":
-                return application.run_native_viewer(config)
-            case "info":
-                return _print_info(config)
-            case "headless":
-                return application.run_headless(config, args.duration, args.report_interval)
-            case "snapshot":
-                return application.run_snapshot(config, args.time, args.output)
-            case _:
-                raise AssertionError(f"unhandled command {args.command}")
+        return _dispatch(args.command, config, args)
     except HumanoidTeleopError as exc:
         # Logging may not be configured yet (the config itself can be the problem).
         print(f"error: {exc}", file=sys.stderr)
