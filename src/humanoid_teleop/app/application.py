@@ -15,7 +15,8 @@ import mujoco.viewer
 
 from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
 from humanoid_teleop.app.perception_runner import PerceptionRunner
-from humanoid_teleop.app.session import SimulationSession
+from humanoid_teleop.app.session import SessionStatus, SimulationSession
+from humanoid_teleop.app.teleop_input import SimClockTeleopInput, ThreadedTeleopInput
 from humanoid_teleop.common.config import AppConfig, FilterKind
 from humanoid_teleop.common.errors import RenderingUnavailableError
 from humanoid_teleop.common.logging import fields
@@ -27,13 +28,16 @@ log = logging.getLogger(__name__)
 
 def _renderer_factory(config: AppConfig) -> Callable[[mujoco.MjModel], OffscreenRenderer]:
     def make(model: mujoco.MjModel) -> OffscreenRenderer:
-        return OffscreenRenderer(model, config.viewer.width, config.viewer.height)
+        viewer = config.viewer
+        return OffscreenRenderer(
+            model, viewer.width, viewer.height, viewer.shadows, viewer.reflections
+        )
 
     return make
 
 
-def run_sandbox(config: AppConfig) -> int:
-    """Interactive PySide6 window."""
+def run_sandbox(config: AppConfig, teleop: str | None = None) -> int:
+    """Interactive PySide6 window, optionally teleoperated from a pose source."""
     # Imported here so headless commands never load Qt.
     from PySide6.QtWidgets import QApplication
 
@@ -49,14 +53,33 @@ def run_sandbox(config: AppConfig) -> int:
     except RenderingUnavailableError as exc:
         log.error("offscreen rendering unavailable; showing status only", extra=fields(error=exc))
         session = SimulationSession(config)
-    window = MainWindow(session, config.viewer.frame_rate, config.disturbance)
+    if teleop is not None:
+        pipeline = PerceptionPipeline(open_pose_source(teleop, config), config, config.filter.kind)
+        runner = PerceptionRunner(pipeline)
+        runner.start()
+        session.attach_teleop(ThreadedTeleopInput(runner, pipeline.source.description))
+    window = MainWindow(
+        session,
+        config.viewer.frame_rate,
+        config.disturbance,
+        config.perception.landmark_confidence_threshold,
+    )
     window.show()
     return app.exec()
 
 
-def run_headless(config: AppConfig, duration: float, report_interval: float) -> int:
-    """Run the configured controller as fast as possible and log status periodically."""
+def run_headless(
+    config: AppConfig, duration: float, report_interval: float, teleop: str | None = None
+) -> int:
+    """Run the configured controller as fast as possible and log status periodically.
+
+    With ``teleop``, the pose source is stepped in simulated time, so the run
+    is deterministic whatever the CPU speed.
+    """
     session = SimulationSession(config)
+    if teleop is not None:
+        pipeline = PerceptionPipeline(open_pose_source(teleop, config), config, config.filter.kind)
+        session.attach_teleop(SimClockTeleopInput(pipeline))
     sim = session.simulation
     steps_per_report = max(1, round(report_interval / sim.timestep))
     total_steps = math.ceil(duration / sim.timestep)
@@ -73,14 +96,24 @@ def run_headless(config: AppConfig, duration: float, report_interval: float) -> 
                 grf_z=status.ground_force_n,
                 balance=status.balance_status,
                 margin_m=None if status.balance is None else status.balance.stability_margin,
+                **_teleop_fields(status),
             ),
         )
     wall = time.perf_counter() - started
+    session.close()
     log.info(
         "headless run complete",
         extra=fields(sim_time=sim.time, wall_s=wall, speedup=sim.time / max(wall, 1e-9)),
     )
     return 0
+
+
+def _teleop_fields(status: SessionStatus) -> dict[str, object]:
+    teleop = status.teleop
+    if teleop is None:
+        return {}
+    errors = {f"hand_err_{side}_mm": 1000 * e for side, e in teleop.hand_errors.items()}
+    return {"teleop": "on" if teleop.active else "idle", **errors}
 
 
 def run_snapshot(config: AppConfig, sim_time: float, output: Path) -> int:

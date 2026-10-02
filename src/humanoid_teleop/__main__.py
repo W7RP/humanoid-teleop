@@ -18,13 +18,19 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-level", help="override logging.level from the config")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    commands.add_parser("sandbox", help="interactive PySide6 physics sandbox")
+    teleop_help = (
+        "drive the upper body from a pose source: webcam:N, a video file, an image "
+        "directory or synthetic:<motion>"
+    )
+    sandbox = commands.add_parser("sandbox", help="interactive PySide6 physics sandbox")
+    sandbox.add_argument("--teleop", metavar="SOURCE", help=teleop_help)
     commands.add_parser("viewer", help="MuJoCo's native viewer (mouse perturbations)")
     commands.add_parser("info", help="print the robot model summary")
 
     headless = commands.add_parser("headless", help="run without graphics, logging status")
     headless.add_argument("--duration", type=float, default=3.0, help="sim seconds")
     headless.add_argument("--report-interval", type=float, default=0.25, help="sim seconds")
+    headless.add_argument("--teleop", metavar="SOURCE", help=teleop_help)
 
     pose = commands.add_parser("pose", help="human pose viewer (camera, video or synthetic)")
     pose.add_argument(
@@ -76,10 +82,12 @@ def _dispatch(command: str, config: AppConfig, args: argparse.Namespace) -> int:
     from humanoid_teleop.app import application
 
     handlers: dict[str, Callable[[], int]] = {
-        "sandbox": lambda: application.run_sandbox(config),
+        "sandbox": lambda: application.run_sandbox(config, args.teleop),
         "viewer": lambda: application.run_native_viewer(config),
         "info": lambda: _print_info(config),
-        "headless": lambda: application.run_headless(config, args.duration, args.report_interval),
+        "headless": lambda: application.run_headless(
+            config, args.duration, args.report_interval, args.teleop
+        ),
         "pose": lambda: _run_pose(config, args),
         "fetch-models": lambda: application.fetch_models(config),
         "snapshot": lambda: application.run_snapshot(config, args.time, args.output),

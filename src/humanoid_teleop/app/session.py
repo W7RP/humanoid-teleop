@@ -17,7 +17,9 @@ import mujoco
 import numpy as np
 
 from humanoid_teleop.app.control_loop import ControlLoop
+from humanoid_teleop.app.perception_pipeline import PerceptionResult
 from humanoid_teleop.app.realtime import RealTimeStepper
+from humanoid_teleop.app.teleop_input import SimClockTeleopInput, TeleopInput
 from humanoid_teleop.common.config import AppConfig, control_decimation
 from humanoid_teleop.common.logging import fields
 from humanoid_teleop.common.math import tilt_angle, yaw_angle
@@ -29,6 +31,9 @@ from humanoid_teleop.control.balance import (
     RecoveryTracker,
 )
 from humanoid_teleop.control.controller import Controller, build_controller, standing_posture
+from humanoid_teleop.control.targets import UpperBodyCommand
+from humanoid_teleop.kinematics.robot_model import KinematicModel
+from humanoid_teleop.retargeting.upper_body import TeleopResult, UpperBodyTeleop
 from humanoid_teleop.simulation.environment import build_world
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
 from humanoid_teleop.visualization.cameras import OffscreenRenderer, RgbImage, third_person_camera
@@ -58,6 +63,16 @@ _DIRECTION_ANGLE = {
 
 
 @dataclass(frozen=True)
+class TeleopStatus:
+    source: str
+    enabled: bool
+    active: bool  # a recent skeleton is driving the upper body
+    perception: PerceptionResult | None  # latest pose (for display)
+    result: TeleopResult | None  # latest retargeting/IK result
+    hand_errors: dict[str, float]  # goal vs actual robot hand (m), per driven arm
+
+
+@dataclass(frozen=True)
 class SessionStatus:
     running: bool
     mode: str
@@ -70,6 +85,7 @@ class SessionStatus:
     balance_status: BalanceStatus | None  # FALLEN overrides the controller's view
     last_recovery_time: float | None
     torque_usage: float  # largest applied torque as a fraction of its joint's limit
+    teleop: TeleopStatus | None
 
     @property
     def base_height(self) -> float:
@@ -96,7 +112,15 @@ class SimulationSession:
         self._gravity = float(np.linalg.norm(config.simulation.gravity))
         keyframe = self._sim.keyframe_joint_positions
         self._posture = standing_posture(config.control, self._sim.robot, keyframe)
+        self._model = model
         self._controllers: dict[str, Controller] = {}
+        self._teleop = UpperBodyTeleop(
+            KinematicModel(model, self._sim.robot), config.retargeting, self._posture
+        )
+        self._teleop_input: TeleopInput | None = None
+        self._teleop_enabled = True
+        self._teleop_result: TeleopResult | None = None
+        self._last_pose_time = -math.inf
         self._loop = ControlLoop(
             self._sim,
             self._controller(config.control.mode),
@@ -116,6 +140,11 @@ class SimulationSession:
     @property
     def simulation(self) -> MujocoSimulation:
         return self._sim
+
+    @property
+    def posture(self) -> np.ndarray:
+        """The standing posture the robot resets to and rests in."""
+        return self._posture.copy()
 
     @property
     def running(self) -> bool:
@@ -138,6 +167,31 @@ class SimulationSession:
     def speed(self, value: float) -> None:
         self._stepper.speed = value
 
+    def attach_teleop(self, teleop_input: TeleopInput) -> None:
+        """Drive the upper body from an operator pose source."""
+        self.detach_teleop()
+        self._teleop_input = teleop_input
+        self._teleop.reset()
+        log.info("teleoperation attached", extra=fields(source=teleop_input.description))
+
+    def detach_teleop(self) -> None:
+        if self._teleop_input is not None:
+            self._teleop_input.close()
+        self._teleop_input = None
+        self._teleop_result = None
+        self._loop.command = None
+
+    @property
+    def teleop_enabled(self) -> bool:
+        return self._teleop_enabled
+
+    @teleop_enabled.setter
+    def teleop_enabled(self, enabled: bool) -> None:
+        self._teleop_enabled = enabled
+        if not enabled:
+            self._loop.command = None  # the shaper eases the arms back to posture
+        log.info("teleoperation toggled", extra=fields(enabled=enabled))
+
     def start(self) -> None:
         self._running = True
         self._stepper.reset()
@@ -152,6 +206,11 @@ class SimulationSession:
         """Put the robot back in the standing posture, feet on the floor, at rest."""
         self._sim.reset(self._posture)
         self._loop.reset()
+        self._teleop.reset()
+        self._teleop_result = None
+        self._last_pose_time = -math.inf
+        if isinstance(self._teleop_input, SimClockTeleopInput):
+            self._teleop_input.restart_clock(self._sim.time)
         self._stepper.reset()
         self._recovery.reset()
         self._was_fallen = False
@@ -177,10 +236,40 @@ class SimulationSession:
             self._real_time_factor += _RTF_SMOOTHING * (instant - self._real_time_factor)
 
     def advance(self, num_steps: int) -> None:
-        """Run ``num_steps`` control + physics steps, regardless of wall time."""
-        self._loop.run(num_steps)
+        """Run ``num_steps`` control + physics steps, regardless of wall time.
+
+        With teleoperation attached, new operator poses are taken up at
+        their own rate (every control period at most) as simulated time
+        passes, so a recorded source plays back in sync with the physics.
+        """
+        if self._teleop_input is None:
+            self._loop.run(num_steps)
+            return
+        decimation = control_decimation(self._config.control.rate_hz, self._sim.timestep)
+        remaining = num_steps
+        while remaining > 0:
+            self._update_teleop()
+            chunk = min(decimation, remaining)
+            self._loop.run(chunk)
+            remaining -= chunk
+
+    def _update_teleop(self) -> None:
+        if self._teleop_input is None:
+            return
+        now = self._sim.time
+        result = self._teleop_input.poll(now)
+        if result is not None and result.skeleton is not None:
+            self._last_pose_time = now
+            self._teleop_result = self._teleop.update(result.skeleton)
+            if self._teleop_enabled:
+                self._loop.command = UpperBodyCommand(
+                    self._teleop_result.joint_targets, result.raw.timestamp
+                )
+        if now - self._last_pose_time > self._config.retargeting.pose_timeout:
+            self._loop.command = None
 
     def close(self) -> None:
+        self.detach_teleop()
         if self._renderer is not None:
             self._renderer.close()
             self._renderer = None
@@ -212,6 +301,25 @@ class SimulationSession:
             balance_status=self._balance_status(),
             last_recovery_time=self._recovery.last_recovery_time,
             torque_usage=float(np.max(np.abs(state.joint_torques) / self._sim.robot.torque_limits)),
+            teleop=self._teleop_status(state.joint_positions),
+        )
+
+    def _teleop_status(self, joint_positions: np.ndarray) -> TeleopStatus | None:
+        if self._teleop_input is None:
+            return None
+        result = self._teleop_result
+        active = self._loop.command is not None
+        return TeleopStatus(
+            source=self._teleop_input.description,
+            enabled=self._teleop_enabled,
+            active=active,
+            perception=self._teleop_input.latest(),
+            result=result,
+            hand_errors=(
+                self._teleop.hand_errors(result, joint_positions)
+                if result is not None and active
+                else {}
+            ),
         )
 
     def _controller(self, mode: str) -> Controller:
@@ -220,9 +328,11 @@ class SimulationSession:
                 mode,
                 control=self._config.control,
                 robot_config=self._config.robot,
+                retargeting=self._config.retargeting,
                 robot=self._sim.robot,
                 keyframe=self._sim.keyframe_joint_positions,
                 gravity=self._gravity,
+                kinematics=KinematicModel(self._model, self._sim.robot),
             )
         return self._controllers[mode]
 

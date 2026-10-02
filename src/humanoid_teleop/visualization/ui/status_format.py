@@ -97,4 +97,31 @@ def status_rows(status: SessionStatus) -> list[Row]:
         )
     recovery = status.last_recovery_time
     rows.append(Row("recovery", "Last recovery", "—" if recovery is None else f"{recovery:5.2f} s"))
-    return rows
+    return rows + teleop_rows(status)
+
+
+def _side_mm(values: dict[str, float]) -> str:
+    left = values.get("left", math.nan)
+    right = values.get("right", math.nan)
+    return f"{_mm(left).strip()} / {_mm(right).strip()}"
+
+
+def teleop_rows(status: SessionStatus) -> list[Row]:
+    """Rows only when a pose source is attached (the set is then fixed)."""
+    teleop = status.teleop
+    if teleop is None:
+        return []
+    if not teleop.enabled:
+        state, color = "OFF", NEUTRAL
+    elif teleop.active:
+        state, color = "DRIVING", GOOD
+    else:
+        state, color = "NO POSE", WARN
+    ik: dict[str, float] = {}
+    if teleop.result is not None:
+        ik = {side: arm.ik.errors[0] for side, arm in teleop.result.arms.items()}
+    return [
+        Row("teleop", "Teleop", state, color),
+        Row("teleop_hand", "Hand error L / R", _side_mm(teleop.hand_errors)),
+        Row("teleop_ik", "IK residual L / R", _side_mm(ik)),
+    ]

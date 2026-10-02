@@ -25,9 +25,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from humanoid_teleop.app.session import PushDirection, SimulationSession
+from humanoid_teleop.app.session import PushDirection, SessionStatus, SimulationSession
 from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig
 from humanoid_teleop.common.math import yaw_angle
+from humanoid_teleop.visualization.pose_overlay import blank_canvas, draw_pose
 from humanoid_teleop.visualization.ui.balance_view import BalanceView
 from humanoid_teleop.visualization.ui.qt_images import to_qimage
 from humanoid_teleop.visualization.ui.status_format import Row, status_rows
@@ -38,12 +39,17 @@ _SIDE_PANEL_WIDTH = 280
 
 class MainWindow(QMainWindow):
     def __init__(
-        self, session: SimulationSession, frame_rate: float, disturbance: DisturbanceConfig
+        self,
+        session: SimulationSession,
+        frame_rate: float,
+        disturbance: DisturbanceConfig,
+        pose_threshold: float = 0.5,
     ) -> None:
         super().__init__()
         self._session = session
         self._disturbance = disturbance
-        self.setWindowTitle("Humanoid Teleop — Standing Balance")
+        self._pose_threshold = pose_threshold
+        self.setWindowTitle("Humanoid Teleop")
 
         self._viewport = QLabel("rendering unavailable")
         self._viewport.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -51,11 +57,24 @@ class MainWindow(QMainWindow):
         self._viewport.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self._viewport.setStyleSheet("background-color: #111; color: #888;")
 
+        # The operator panel sits under the robot view, where the robot's
+        # first-person camera will join it (Milestone 7).
+        self._operator = QLabel("operator video")
+        self._operator.setObjectName("operatorView")
+        self._operator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._operator.setMinimumSize(320, 200)
+        self._operator.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self._operator.setStyleSheet("background-color: #111; color: #888;")
+        self._operator.setVisible(session.status().teleop is not None)
+        views = QVBoxLayout()
+        views.addWidget(self._viewport, 3)
+        views.addWidget(self._operator, 2)
+
         root = QVBoxLayout()
         root.addLayout(self._build_run_controls())
         root.addLayout(self._build_disturbance_controls())
         body = QHBoxLayout()
-        body.addWidget(self._viewport, 1)
+        body.addLayout(views, 1)
         body.addWidget(self._build_side_panel())
         root.addLayout(body, 1)
         container = QWidget()
@@ -109,6 +128,11 @@ class MainWindow(QMainWindow):
         self._mode.currentTextChanged.connect(self._mode_changed)
         self._markers = QCheckBox("Balance markers")
         self._markers.setChecked(True)
+        self._teleop = QCheckBox("Teleop")
+        self._teleop.setObjectName("teleopToggle")
+        self._teleop.setChecked(self._session.teleop_enabled)
+        self._teleop.setEnabled(self._session.status().teleop is not None)
+        self._teleop.toggled.connect(self._teleop_toggled)
 
         controls = QHBoxLayout()
         controls.addWidget(self._run_button)
@@ -120,6 +144,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self._mode)
         controls.addSpacing(16)
         controls.addWidget(self._markers)
+        controls.addWidget(self._teleop)
         controls.addStretch(1)
         return controls
 
@@ -166,6 +191,9 @@ class MainWindow(QMainWindow):
         self._session.mode = mode
         self._refresh()
 
+    def _teleop_toggled(self, enabled: bool) -> None:
+        self._session.teleop_enabled = enabled
+
     def _push(self, force: float) -> None:
         self._session.push(PushDirection(self._direction.currentData()), force)
 
@@ -191,6 +219,24 @@ class MainWindow(QMainWindow):
             self._show_row(row)
         heading = yaw_angle(status.state.base_orientation)
         self._balance_view.show_balance(status.balance, status.cop, heading)
+        self._show_operator(status)
+
+    def _show_operator(self, status: SessionStatus) -> None:
+        teleop = status.teleop
+        perception = teleop.perception if teleop is not None else None
+        if perception is None:
+            return
+        frame = perception.sample.frame
+        image = frame.image if frame is not None else blank_canvas(*perception.raw.image_size)
+        image = draw_pose(image, perception.filtered, self._pose_threshold)
+        pixmap = QPixmap.fromImage(to_qimage(image))
+        self._operator.setPixmap(
+            pixmap.scaled(
+                self._operator.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
     def _show_row(self, row: Row) -> None:
         label = self._status_labels.get(row.key)

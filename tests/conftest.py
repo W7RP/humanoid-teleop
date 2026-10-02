@@ -10,11 +10,15 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import mujoco
+import numpy as np
 import pytest
 
 from humanoid_teleop.common.config import AppConfig, load_config
+from humanoid_teleop.control.controller import standing_posture
+from humanoid_teleop.kinematics.robot_model import KinematicModel
 from humanoid_teleop.simulation.environment import build_world
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
+from humanoid_teleop.simulation.robot import describe_robot
 
 
 @pytest.fixture(scope="session")
@@ -54,3 +58,16 @@ def mediapipe_config(file_config: AppConfig) -> AppConfig:
     if not file_config.perception.model_path.is_file():
         pytest.skip("pose model not downloaded (python -m humanoid_teleop fetch-models)")
     return file_config
+
+
+@pytest.fixture
+def kinematics(world_model: mujoco.MjModel) -> KinematicModel:
+    return KinematicModel(world_model, describe_robot(world_model))
+
+
+@pytest.fixture(scope="session")
+def posture(world_model: mujoco.MjModel, config: AppConfig) -> np.ndarray:
+    robot = describe_robot(world_model)
+    return standing_posture(
+        config.control, robot, np.array(world_model.key_qpos[0][robot.qpos_indices])
+    )

@@ -122,3 +122,29 @@ def test_pose_window_shows_synthetic_angles_and_switches_filter(
         assert _label(window, "stat_Filter").text() == "one_euro"
     finally:
         window.close()
+
+
+def test_main_window_shows_teleop_and_toggles_it(qt_app: QApplication, config: AppConfig) -> None:
+    from PySide6.QtWidgets import QCheckBox
+
+    from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
+    from humanoid_teleop.app.teleop_input import SimClockTeleopInput
+
+    session = SimulationSession(config)
+    pipeline = PerceptionPipeline(open_pose_source("synthetic:arms", config), config, "none")
+    session.attach_teleop(SimClockTeleopInput(pipeline))
+    window = MainWindow(session, config.viewer.frame_rate, config.disturbance)
+    try:
+        session.advance(500)
+        QTest.qWait(100)
+        assert _label(window, "status_teleop").text() == "DRIVING"
+        operator_view = window.findChild(QLabel, "operatorView")
+        assert operator_view is not None and not operator_view.isHidden()
+        toggle = window.findChild(QCheckBox, "teleopToggle")
+        assert toggle is not None and toggle.isEnabled()
+        toggle.setChecked(False)
+        assert not session.teleop_enabled
+        QTest.qWait(100)
+        assert _label(window, "status_teleop").text() == "OFF"
+    finally:
+        window.close()  # closes the session and its pose source

@@ -36,13 +36,24 @@ def third_person_camera(model: mujoco.MjModel, config: ThirdPersonCameraConfig) 
 class OffscreenRenderer:
     """Renders views of one model at a fixed resolution."""
 
-    def __init__(self, model: mujoco.MjModel, width: int, height: int) -> None:
+    def __init__(
+        self,
+        model: mujoco.MjModel,
+        width: int,
+        height: int,
+        shadows: bool = True,
+        reflections: bool = True,
+    ) -> None:
         try:
             self._renderer = mujoco.Renderer(model, height=height, width=width)
         except Exception as exc:  # GL context creation raises backend-specific types
             raise RenderingUnavailableError(
                 f"could not create an OpenGL context for offscreen rendering: {exc}"
             ) from exc
+        self._flags = {
+            mujoco.mjtRndFlag.mjRND_SHADOW: shadows,
+            mujoco.mjtRndFlag.mjRND_REFLECTION: reflections,
+        }
 
     def render(
         self,
@@ -52,6 +63,8 @@ class OffscreenRenderer:
     ) -> RgbImage:
         """Render one view; ``decorate`` may append visual-only geoms to the scene."""
         self._renderer.update_scene(data, camera=camera)
+        for flag, enabled in self._flags.items():
+            self._renderer.scene.flags[flag] = enabled
         if decorate is not None:
             decorate(self._renderer.scene)
         image: RgbImage = self._renderer.render()

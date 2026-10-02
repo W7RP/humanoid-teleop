@@ -148,6 +148,52 @@ class SkeletonConfig:
 
 
 @dataclass(frozen=True)
+class ArmConfig:
+    shoulder_body: str  # robot body whose origin stands in for the shoulder centre
+    elbow_body: str
+    hand_body: str
+    hand_offset: tuple[float, float, float]  # hand point in the hand body's frame (m)
+
+
+@dataclass(frozen=True)
+class KeepOutConfig:
+    body: str
+    exit: Literal["side", "front"]  # the one direction goals are pushed out of this body
+
+
+@dataclass(frozen=True)
+class IKConfig:
+    max_iterations: int
+    tolerance: float
+    restart_threshold: float
+    damping: float
+    posture_weight: float
+    max_step: float
+    limit_margin: float
+
+
+@dataclass(frozen=True)
+class RetargetingConfig:
+    torso_body: str
+    left_arm: ArmConfig
+    right_arm: ArmConfig
+    elbow_weight: float
+    neutral_abduction_deg: float
+    keep_out: tuple[KeepOutConfig, ...]
+    keep_out_margin: float
+    head_yaw_to_waist_yaw: float
+    max_waist_yaw_deg: float
+    torso_roll_gain: float
+    torso_pitch_gain: float
+    max_waist_lean_deg: float
+    ik: IKConfig
+    upper_body_joints: tuple[str, ...]
+    target_max_velocity: float
+    gravity_compensation: bool
+    pose_timeout: float
+
+
+@dataclass(frozen=True)
 class SceneConfig:
     floor_size: float
     floor_friction: float
@@ -157,6 +203,8 @@ class SceneConfig:
 class ViewerConfig:
     width: int
     height: int
+    shadows: bool
+    reflections: bool
     frame_rate: float
     max_steps_per_frame: int
 
@@ -185,6 +233,7 @@ class AppConfig:
     filter: FilterConfig
     synthetic: SyntheticConfig
     skeleton: SkeletonConfig
+    retargeting: RetargetingConfig
     scene: SceneConfig
     viewer: ViewerConfig
     third_person_camera: ThirdPersonCameraConfig
@@ -235,6 +284,19 @@ def _validate(config: AppConfig) -> None:
     if config.disturbance.duration <= 0.0:
         raise ConfigError("disturbance.duration must be positive")
     _validate_perception(config)
+    _validate_retargeting(config.retargeting)
+
+
+def _validate_retargeting(retargeting: RetargetingConfig) -> None:
+    ik = retargeting.ik
+    if ik.max_iterations < 1 or ik.tolerance <= 0.0 or ik.max_step <= 0.0:
+        raise ConfigError("retargeting.ik needs max_iterations >= 1 and positive tolerance/step")
+    if ik.damping < 0.0 or not 0.0 <= ik.posture_weight <= 1.0:
+        raise ConfigError("retargeting.ik.damping must be >= 0 and posture_weight in [0, 1]")
+    if retargeting.target_max_velocity <= 0.0 or retargeting.pose_timeout <= 0.0:
+        raise ConfigError("retargeting target_max_velocity and pose_timeout must be positive")
+    if retargeting.elbow_weight < 0.0:
+        raise ConfigError("retargeting.elbow_weight must be non-negative")
 
 
 def _validate_perception(config: AppConfig) -> None:
