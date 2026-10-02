@@ -151,6 +151,17 @@ Unitree publishes no torque-speed curve, so the knee at 0.5 W is an
 assumption (`robot.torque_speed_knee_fraction`). A free forearm that reached
 44 rad/s in Milestone 1 is now held to its 37 rad/s limit.
 
+## Upper-body commands (Milestone 4)
+
+`posture` and `balance` take an optional `UpperBodyCommand`: joint targets for
+the waist and arms, with NaN where the posture should hold. Each control step
+the reference is rate-limited toward the command (4 rad/s). The reference's
+velocity becomes the PD's velocity reference, and gravity feedforward from the
+kinematic model is added for the driven joints. Leg and ankle targets are
+untouched, so the balance controller behaves exactly as before; the arm
+motions are just another disturbance for it. Details are in
+[retargeting.md](retargeting.md#control-integration).
+
 ## Limitations
 
 - **Sagittal only, in practice.** Each foot is 6 cm wide. Ankle roll can move

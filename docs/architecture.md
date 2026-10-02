@@ -25,12 +25,13 @@ Planned package layout (packages are created when their milestone starts):
 | `control/` | joint PD/torque control, standing balance | 2 |
 | `perception/` | video sources, MediaPipe wrapper, synthetic poses, temporal filters | 3 |
 | `motion/` | human skeleton normalization (3); gait detection and intent (5, 6) | 3, 5, 6 |
-| `retargeting/` | human-to-robot mapping, inverse kinematics | 4 |
+| `kinematics/` | robot forward kinematics, Jacobians, gravity torques (own MuJoCo data) | 4 |
+| `retargeting/` | human-to-robot mapping, inverse kinematics, upper-body teleop | 4 |
 | `locomotion/` | footstep planning, gait controller | 6 |
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestones 1–3)
+## What exists (Milestones 1–4)
 
 ```text
 __main__.py (CLI)            experiments/push_recovery.py
@@ -51,8 +52,10 @@ visualization/ui/main_window.py ──► ui/balance_view.py, ui/status_format.p
 common/{config, types, joint_rules, errors, logging, math, paths}   ◄── used by all of the above
 ```
 
-The human side (Milestone 3) is a separate chain, not yet connected to the
-robot. [perception.md](perception.md) describes it:
+The human side (Milestone 3) is a separate chain
+([perception.md](perception.md)); Milestone 4 connects it to the robot's
+upper body through `app/teleop_input.py` and `retargeting/`
+([retargeting.md](retargeting.md)):
 
 ```text
 __main__.py pose ──► app/application.py ──► app/perception_runner.py (thread)
@@ -77,9 +80,16 @@ visualization/ui/pose_window.py ──► ui/skeleton_view.py, ui/pose_format.py
   MediaPipe types stay inside `perception/pose_estimator.py`; everything else
   sees the project's own `PoseFrame`.
 - `motion` depends on `common` and `perception.pose_types`.
-- `control` depends only on `common`. Controllers take a `RobotState` and
-  return torques. They never touch MuJoCo, so in Milestone 8 the state can come
-  from an estimator instead of the simulator without changing them.
+- `control` depends on `common` and `kinematics`. Controllers take a
+  `RobotState` (and optionally an `UpperBodyCommand`) and return torques. They
+  never touch the simulation, so in Milestone 8 the state can come from an
+  estimator instead without changing them.
+- `kinematics` uses MuJoCo the way real robot software uses Pinocchio or RBDL:
+  as a library over the robot description, with its own `MjData`. Each user
+  (IK, gravity compensation) gets its own instance, so they never share mutable
+  state with each other or with the simulation.
+- `retargeting` depends on `common`, `kinematics` and `motion`, and produces
+  joint targets. It knows nothing about balance or the simulation.
 - `visualization.cameras` and `visualization.overlays` read `MjData` and the
   balance assessment, but never write physics state.
 - `visualization.ui` holds no robotics logic. Each timer tick it tells the
@@ -106,6 +116,8 @@ Qt timer (60 Hz) ─► MainWindow._on_tick(wall_dt)
                                       sim.set_joint_torques(output.torques)
                                       session monitor: fall / status transitions, recovery timing
                                   sim.step():  motor torque-speed limit, external pushes, mj_step (2 ms)
+                            (with teleop: before each control period, poll the pose source;
+                             a new skeleton -> retarget + IK -> UpperBodyCommand for the controller)
                       └─► render third-person view + balance markers ─► QImage
                       └─► SessionStatus ─► status panel, top-view support polygon
 ```
@@ -156,6 +168,18 @@ work through a backlog of stale poses. Recorded sources are paced to their own
 timestamps, so a video plays at real speed. Its smoothed statistics (frame
 rate, processing time, latency, detection rate) are the perception metrics
 shown in the UI.
+
+**Two ways to feed operator poses.** Live, a perception thread publishes
+the newest pose and the session uses whatever is newest when it looks, as on a
+real robot. Headless and in tests, `SimClockTeleopInput` steps the pose source
+in simulated time: a pose stamped t is consumed when the simulation reaches
+t. A recorded run then gives bit-identical robot motion regardless of CPU
+speed, which Milestone 9 (record and replay) relies on.
+
+**Resources are closed explicitly.** A MediaPipe landmarker left to the
+garbage collector finalizes on whichever thread collects it and can deadlock
+there; this hung the test suite once. Sessions close their pose source,
+runners close their pipelines, and tests close what they open.
 
 **Real-time pacing drops backlog, never bursts.** `RealTimeStepper` carries
 fractional steps between frames, so simulated time tracks wall time × speed.

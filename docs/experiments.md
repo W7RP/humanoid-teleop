@@ -64,6 +64,26 @@ These thresholds back the scenario tests in
 `tests/integration/test_balance_scenarios.py`. The tests push about 10 N inside
 the measured limits on each side.
 
+## Teleoperation tracking (Milestone 4)
+
+`python -m humanoid_teleop.experiments.teleop_tracking`: a synthetic operator
+drives the robot's upper body for 6 s per motion. The hand error is the
+robot's measured hand against the retargeted goal, so it includes IK,
+controller lag and contact.
+
+| motion | hand error median / p90 (mm) | IK residual median (mm) | arm self-contacts | fell |
+|---|---|---|---|---|
+| arms | 5 / 11 | 0.5 | 0 | no |
+| wave | 6 / 23 | 1.6 | 0 | no |
+| look | 5 / 10 | 2.5 | 0 | no |
+| lean | 3 / 14 | 1.1 | 0 | no |
+| squat | 6 / 12 | 2.0 | 0 | no |
+| walk | 32 / 46 | 1.2 | 0 | no |
+
+The path to these numbers is in [retargeting.md](retargeting.md). The first
+end-to-end run had medians up to 190 mm, hands hitting the hips, and IK
+branch flips of up to 188° between frames.
+
 ## Filter trade-off (Milestone 3)
 
 **Question:** how much landmark jitter does each temporal filter remove, and

@@ -25,9 +25,10 @@ All commands take `--config path/to/config.yaml` (default
 
 | Command | What it does |
 |---|---|
-| `uv run python -m humanoid_teleop sandbox` | Qt window: third-person view with balance markers, start/pause/reset, speed, controller mode, push buttons, robot status and a top view of the support polygon |
+| `uv run python -m humanoid_teleop sandbox [--teleop SOURCE]` | Qt window: third-person view with balance markers, start/pause/reset, speed, controller mode, push buttons, robot status and a top view of the support polygon |
 | `uv run python -m humanoid_teleop viewer` | MuJoCo's native viewer, running the configured controller. Double-click a body, then Ctrl + right-drag to push it |
-| `uv run python -m humanoid_teleop headless --duration 10` | No graphics: runs as fast as possible and logs height, tilt, ground force, balance status and stability margin |
+| `uv run python -m humanoid_teleop headless --duration 10 [--teleop SOURCE]` | No graphics: runs as fast as possible and logs height, tilt, ground force, balance status, stability margin and, with teleop, the hand errors. The pose source is stepped in simulated time, so runs are reproducible |
+| `uv run python -m humanoid_teleop.experiments.teleop_tracking` | Hand-tracking accuracy of upper-body teleoperation per synthetic motion (about 20 s) |
 | `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png` | Simulates to the given time and saves the third-person view |
 | `uv run python -m humanoid_teleop info` | Prints the robot's joints, ranges and torque limits |
 | `uv run python -m humanoid_teleop.experiments.push_recovery` | Push-recovery experiment (about 1 min). Add `--output outputs/push.csv` to save the table |
@@ -47,6 +48,10 @@ The robot starts in the standing posture under the controller named by
   point (DCM), blue the commanded centre of pressure, and white the support
   polygon. The same items appear in the top view. A ring at the top-view edge
   means that point is off-screen in that direction.
+- **Teleop** (with `--teleop SOURCE`, e.g. `synthetic:wave`, a video file or
+  `webcam:0`): the robot's arms and waist follow the operator. The operator
+  video with its skeleton appears under the robot view, and the checkbox
+  switches teleoperation off (the arms ease back to posture).
 - **Balance** reads STABLE, RECOVERING, FALLING (the capture point has left the
   support polygon, so the robot can't recover without stepping) or FALLEN.
 
@@ -64,6 +69,12 @@ Rendering tests skip themselves if no OpenGL context can be created.
 
 ## Platform notes
 
+- **Rendering speed under WSLg.** The G1's 393k-triangle meshes make each
+  render pass expensive through WSL's D3D12 driver: 53 ms per frame with
+  shadows and floor reflections, 17 ms without. They are off by default
+  (`viewer.shadows`, `viewer.reflections`); with them on, the sandbox ran at
+  0.6× real time. The sandbox draws about 16 frames per second while the
+  physics keeps real time.
 - **Webcams under WSL2.** WSL exposes no cameras until a USB camera is
   attached with usbipd-win; see [perception.md](perception.md#webcams-under-wsl2).
 

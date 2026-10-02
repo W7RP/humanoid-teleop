@@ -46,6 +46,11 @@ teleports the robot into a pose.
   synthetic pose source with exact ground truth for testing, pluggable
   temporal filters, and a body-frame human skeleton with joint angles. See
   [docs/perception.md](docs/perception.md).
+- **Teleoperation:** the operator's arm directions are replayed with the
+  robot's own limb lengths, solved by damped-least-squares IK, and handed to
+  the balance controller as rate-limited, gravity-compensated arm and waist
+  targets. The legs stay with the balance controller. See
+  [docs/retargeting.md](docs/retargeting.md).
 - **Front end:** PySide6. The window draws frames and forwards clicks and
   contains no robotics logic.
 - **Engineering:** typed YAML config with no defaults hidden in code, strict
@@ -62,13 +67,45 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | 1 | Physics sandbox: robot loads, falls, resets; third-person camera | **done** |
 | 2 | Joint PD control, standing balance, push recovery | **done** |
 | 3 | Human pose: webcam/video, MediaPipe, filtering, skeleton | **done** |
-| 4 | Upper-body teleoperation (retargeting + IK) | next |
-| 5 | Intent layer: look, point, reach, crouch, turn, walk, run | |
+| 4 | Upper-body teleoperation (retargeting + IK) | **done** |
+| 5 | Intent layer: look, point, reach, crouch, turn, walk, run | next |
 | 6 | Locomotion: gait detection, footsteps, walking controller | |
 | 7 | Robot first-person and split views | |
 | 8 | Simulated sensors and state estimation | |
 | 9 | Deterministic recording and replay | |
 | 10 | Robustness experiments: latency, noise, dropouts | |
+
+## What Milestone 4 showed
+
+![Sandbox teleoperated by the sign-language clip: the robot raises its right arm like the signer, balance stays STABLE](docs/images/teleop_signer.png)
+
+The robot now copies the operator's arms and turns its torso when they look
+around, while standing on its own. On synthetic operators the hands track
+within 3–6 mm (median), and 32 mm on a brisk arm swing, where 30 Hz camera
+updates limit it. Nothing falls, and the arms never touch the body.
+
+None of that worked the first time; the first end-to-end run had 190 mm
+errors. In order of discovery:
+
+- **Hands hit the hips.** The G1's arms are short and hang beside wide hip
+  links, where a human hand clears the thigh. Goals are now pushed out of
+  boxes built from the hips' collision geometry.
+- **The arm flipped between IK solutions every frame.** The boxes pushed a
+  goal out of whichever face was nearest, so a passing hand jumped from
+  "in front of the hip" to "beside it", and the IK followed onto another
+  branch: 188° in one frame. Each box now has one fixed exit direction.
+- **A rest-pose correction pointed the arms into the chest.** One sign was
+  wrong in a rotation. The contact log found it in seconds.
+- **The IK fought itself.** Its posture term leaked into the task near a
+  straight arm, and its step clipping made it oscillate. Each was fixed by
+  doing the textbook thing exactly (null-space projection with a true
+  pseudo-inverse, uniform step scaling).
+- **The window ran at 0.6× real time, and not because of physics.** WSL's
+  graphics path spends 53 ms drawing the G1's 393k triangles with shadows and
+  reflections, 17 ms without. They're now off by default.
+- **The test suite once hung forever.** A MediaPipe model nobody closed was
+  finalized by the garbage collector mid-test and deadlocked. Everything that
+  opens a model now closes it.
 
 ## What Milestone 3 showed
 
@@ -177,6 +214,8 @@ notes (including WSL and ROS environment quirks) are in
 
 ## Known limitations
 
+- Teleoperation drives arms and waist only: no hand orientation or grasping,
+  and no head pitch (the G1 has no neck).
 - Perception tracks one person, and depth (toward or away from the camera) is
   its least reliable axis. The live webcam path hasn't run against a real
   camera yet: WSL needs usbipd to see one.
