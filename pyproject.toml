@@ -6,8 +6,10 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
+    "mediapipe>=1.0.1",
     "mujoco>=3.14.0",
     "numpy>=2.5.3",
+    "opencv-contrib-python>=5.0.0.93",
     "pyside6>=6.11.2",
     "pyyaml>=6.0.3",
 ]
@@ -45,7 +47,7 @@ strict = true
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["mujoco", "mujoco.*"]
+module = ["mujoco", "mujoco.*", "mediapipe", "mediapipe.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -54,4 +56,5 @@ addopts = "-ra --strict-markers"
 markers = [
     "rendering: needs an OpenGL context (skipped automatically when none is available)",
     "ui: needs PySide6 with a usable Qt platform plugin",
+    "mediapipe: runs the MediaPipe pose model (skipped if models/ lacks it; see fetch-models)",
 ]

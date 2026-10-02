@@ -20,3 +20,6 @@ outputs/
 *.png
 !docs/images/*.png
 !models/**/*.png
+
+# Downloaded model weights (python -m humanoid_teleop fetch-models)
+models/mediapipe/
