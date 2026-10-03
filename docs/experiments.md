@@ -64,6 +64,25 @@ These thresholds back the scenario tests in
 `tests/integration/test_balance_scenarios.py`. The tests push about 10 N inside
 the measured limits on each side.
 
+## Intent accuracy (Milestone 5)
+
+`python -m humanoid_teleop.experiments.intent_accuracy`: a 58 s scripted
+operator performs every intent, with labelled segments, through the full
+perception path, at four landmark-noise levels. "Settled" excludes 1.5 s
+after each label change.
+
+| noise | exact intent set (settled) | missed segments | spurious activations | walk command ripple |
+|---|---|---|---|---|
+| 0 mm | 100 % | 0 | 2 | 0.008 m/s |
+| 10 mm | 100 % | 0 | 2 | 0.008 m/s |
+| 20 mm | 100 % | 0 | 2 | 0.010 m/s |
+| 30 mm | 93.3 % | 1 (POINT) | 2 | 0.015 m/s |
+
+Onset latency is 0.6–1.0 s from the segment start, of which 0.5 s is the
+scripted operator moving into the pose. RUN takes 1.4 s; WALK and RUN release
+after 1.0 s. At 30 mm a held hand appears to move at 0.25 m/s, so POINT never
+holds. Per-intent tables and the tuning trail are in [intent.md](intent.md).
+
 ## Teleoperation tracking (Milestone 4)
 
 `python -m humanoid_teleop.experiments.teleop_tracking`: a synthetic operator

@@ -31,7 +31,7 @@ Planned package layout (packages are created when their milestone starts):
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestones 1–4)
+## What exists (Milestones 1–5)
 
 ```text
 __main__.py (CLI)            experiments/push_recovery.py
@@ -79,7 +79,10 @@ visualization/ui/pose_window.py ──► ui/skeleton_view.py, ui/pose_format.py
 - `perception` depends only on `common` and never mentions the robot.
   MediaPipe types stay inside `perception/pose_estimator.py`; everything else
   sees the project's own `PoseFrame`.
-- `motion` depends on `common` and `perception.pose_types`.
+- `motion` depends on `common` and `perception.pose_types`. Intent
+  recognition lives here and runs inside the perception pipeline; its output,
+  the `LocomotionCommand`, is a `common` type, so the future locomotion
+  controller can take it without importing the motion layer.
 - `control` depends on `common` and `kinematics`. Controllers take a
   `RobotState` (and optionally an `UpperBodyCommand`) and return torques. They
   never touch the simulation, so in Milestone 8 the state can come from an
@@ -180,6 +183,12 @@ speed, which Milestone 9 (record and replay) relies on.
 garbage collector finalizes on whichever thread collects it and can deadlock
 there; this hung the test suite once. Sessions close their pose source,
 runners close their pipelines, and tests close what they open.
+
+**Graceful degradation.** Intents that need a missing capability are still
+recognized and shown; the robot falls back to what it can do. Locomotion
+commands are produced, but until a walking controller exists the robot holds
+its stance and the UI says so. Gait needs the legs in view, and at a desk the
+intent panel says it can't see them instead of guessing.
 
 **Real-time pacing drops backlog, never bursts.** `RealTimeStepper` carries
 fractional steps between frames, so simulated time tracks wall time × speed.

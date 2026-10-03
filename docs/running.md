@@ -28,6 +28,7 @@ All commands take `--config path/to/config.yaml` (default
 | `uv run python -m humanoid_teleop sandbox [--teleop SOURCE]` | Qt window: third-person view with balance markers, start/pause/reset, speed, controller mode, push buttons, robot status and a top view of the support polygon |
 | `uv run python -m humanoid_teleop viewer` | MuJoCo's native viewer, running the configured controller. Double-click a body, then Ctrl + right-drag to push it |
 | `uv run python -m humanoid_teleop headless --duration 10 [--teleop SOURCE]` | No graphics: runs as fast as possible and logs height, tilt, ground force, balance status, stability margin and, with teleop, the hand errors. The pose source is stepped in simulated time, so runs are reproducible |
+| `uv run python -m humanoid_teleop.experiments.intent_accuracy` | Intent recognition accuracy on a labelled scripted operator, at several noise levels (a few seconds) |
 | `uv run python -m humanoid_teleop.experiments.teleop_tracking` | Hand-tracking accuracy of upper-body teleoperation per synthetic motion (about 20 s) |
 | `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png` | Simulates to the given time and saves the third-person view |
 | `uv run python -m humanoid_teleop info` | Prints the robot's joints, ranges and torque limits |
@@ -52,6 +53,12 @@ The robot starts in the standing posture under the controller named by
   `webcam:0`): the robot's arms and waist follow the operator. The operator
   video with its skeleton appears under the robot view, and the checkbox
   switches teleoperation off (the arms ease back to posture).
+- **Operator intent** (with `--teleop`): the panel beside the operator video
+  shows the active intents, gait (cadence, phase, swing leg), the locomotion
+  command, what each arm is doing, crouch depth and calibration. Try
+  `--teleop synthetic:scenario`, a 58 s scripted operator who does every
+  intent in turn. Crouching lowers the robot; walking, turning and strafing
+  produce commands but the robot holds its stance until locomotion exists.
 - **Balance** reads STABLE, RECOVERING, FALLING (the capture point has left the
   support polygon, so the robot can't recover without stepping) or FALLEN.
 

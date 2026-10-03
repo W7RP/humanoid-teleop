@@ -162,6 +162,16 @@ untouched, so the balance controller behaves exactly as before; the arm
 motions are just another disturbance for it. Details are in
 [retargeting.md](retargeting.md#control-integration).
 
+## Crouching (Milestone 5)
+
+The command's crouch depth (0..1) moves the stance between the standing
+posture and `control.crouch_posture` (hip −0.7, knee 1.4, ankle −0.7 rad: the
+same feet-flat pattern), at no more than `crouch_max_velocity` (1 rad/s) on
+the leg joints. Static tests at bends a = 0.2, 0.5 and 0.7 rad stood STABLE
+with 8–12 mm of COM error. At 0.9 rad the ankle pitch limit (−0.87 rad) left
+the foot unable to stay flat, and the robot fell. The operator-driven crouch
+lowers the pelvis from 0.777 to 0.613 m and stays STABLE throughout.
+
 ## Limitations
 
 - **Sagittal only, in practice.** Each foot is 6 cm wide. Ankle roll can move

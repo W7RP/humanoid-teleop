@@ -51,6 +51,10 @@ teleports the robot into a pose.
   the balance controller as rate-limited, gravity-compensated arm and waist
   targets. The legs stay with the balance controller. See
   [docs/retargeting.md](docs/retargeting.md).
+- **Intent:** debounced, rule-based recognition of LOOK, POINT, REACH,
+  CROUCH, WALK, RUN, TURN, STRAFE and STOP, plus a walking-in-place gait
+  detector. It produces the locomotion command and the robot's crouch. See
+  [docs/intent.md](docs/intent.md).
 - **Front end:** PySide6. The window draws frames and forwards clicks and
   contains no robotics logic.
 - **Engineering:** typed YAML config with no defaults hidden in code, strict
@@ -68,12 +72,43 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | 2 | Joint PD control, standing balance, push recovery | **done** |
 | 3 | Human pose: webcam/video, MediaPipe, filtering, skeleton | **done** |
 | 4 | Upper-body teleoperation (retargeting + IK) | **done** |
-| 5 | Intent layer: look, point, reach, crouch, turn, walk, run | next |
-| 6 | Locomotion: gait detection, footsteps, walking controller | |
+| 5 | Intent layer: look, point, reach, crouch, turn, walk, run | **done** |
+| 6 | Locomotion: gait detection, footsteps, walking controller | next |
 | 7 | Robot first-person and split views | |
 | 8 | Simulated sensors and state estimation | |
 | 9 | Deterministic recording and replay | |
 | 10 | Robustness experiments: latency, noise, dropouts | |
+
+## What Milestone 5 showed
+
+![The operator points; the robot copies the arm and a ray shows where it points, while the intent panel reports POINT](docs/images/intent_point.png)
+
+The robot now responds to what the operator means as well as how they move.
+Walking in place produces a forward-velocity command from the step cadence;
+turning the shoulders produces a yaw rate; stepping sideways strafes; both
+hands up halts everything. Crouching lowers the robot 17 cm while it keeps
+its balance. The robot can't walk yet, so locomotion commands are shown but
+it holds its stance, and the rest of the system doesn't mind.
+
+Each intent is a plain rule with thresholds in the config, so a decision can
+be explained by reading one line. To measure them, I scripted a 58 s operator
+who does every intent in turn, with labels. With clean or moderately noisy
+landmarks, every settled frame has exactly the right intents, and nothing
+fires that shouldn't, except a brief REACH as an arm rises to point. At 30 mm
+of noise, pointing breaks: a held hand looks like it's moving.
+
+Things that went wrong on the way:
+
+- **Walking looked like reaching.** The arm swing of a normal gait brings the
+  hand in front of the shoulder, which was the definition of REACH.
+- **STOP looked like pointing.** Two straight arms held still overhead are
+  exactly a point, twice.
+- **A still hand looked like it was moving.** Differentiating noisy positions
+  frame to frame gave 0.3 m/s for a hand at rest. Measuring displacement over
+  0.3 s fixed it.
+- **The crouch limit wasn't the knees.** At a 0.9 rad bend the robot fell
+  because the ankle ran out of range to keep the foot flat, so 0.7 rad is
+  the floor.
 
 ## What Milestone 4 showed
 
@@ -214,6 +249,9 @@ notes (including WSL and ROS environment quirks) are in
 
 ## Known limitations
 
+- Intent rules are tuned on a synthetic operator and two short clips, not
+  yet on a live person. Gait detection needs the legs in view and takes about
+  a second to start.
 - Teleoperation drives arms and waist only: no hand orientation or grasping,
   and no head pitch (the G1 has no neck).
 - Perception tracks one person, and depth (toward or away from the camera) is
