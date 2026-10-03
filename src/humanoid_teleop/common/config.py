@@ -80,6 +80,8 @@ class ControlConfig:
     mode: ControlMode
     rate_hz: float
     standing_posture: tuple[JointRule, ...]
+    crouch_posture: tuple[JointRule, ...]
+    crouch_max_velocity: float
     posture_gains: tuple[JointGainRule, ...]
     balance_gains: tuple[JointGainRule, ...]
     balance: BalanceConfig
@@ -194,6 +196,73 @@ class RetargetingConfig:
 
 
 @dataclass(frozen=True)
+class TriggerConfig:
+    """A scalar condition with hysteresis (enter/exit) and dwell times (s)."""
+
+    enter: float
+    exit: float
+    on_time: float
+    off_time: float
+
+
+@dataclass(frozen=True)
+class PointConfig:
+    max_elbow_deg: float
+    min_elevation_deg: float
+    max_hand_speed: float  # m/s
+    stillness_window: float  # s over which hand speed is measured
+    on_time: float
+    off_time: float
+
+
+@dataclass(frozen=True)
+class ReachConfig:
+    min_forward: float  # hand ahead of the shoulder, fraction of arm length
+    min_elevation_deg: float
+    max_elevation_deg: float
+    max_elbow_deg: float
+    on_time: float
+    off_time: float
+
+
+@dataclass(frozen=True)
+class IntentConfig:
+    look: TriggerConfig  # |head yaw| (deg)
+    turn: TriggerConfig  # |body yaw| (deg)
+    turn_full_deg: float
+    max_yaw_rate: float  # rad/s
+    strafe: TriggerConfig  # |sideways offset| (torso lengths)
+    strafe_full: float
+    max_lateral_velocity: float  # m/s
+    calibration_time: float
+    crouch: TriggerConfig  # smaller knee flexion of the two (deg)
+    crouch_full_deg: float
+    point: PointConfig
+    reach: ReachConfig
+    stop_on_time: float
+    stop_off_time: float
+    operator_lost_timeout: float
+    feature_time_constant: float
+    max_acceleration: float  # m/s^2, on the velocity commands
+    max_yaw_acceleration: float  # rad/s^2
+
+
+@dataclass(frozen=True)
+class GaitConfig:
+    signal_time_constant: float
+    lift_band_deg: float
+    min_steps: int
+    step_timeout: float
+    min_step_interval: float
+    cadence_window: int
+    run_enter_cadence: float
+    run_exit_cadence: float
+    backward_lean_deg: float
+    speed_cadences: tuple[float, ...]  # steps/s
+    speed_values: tuple[float, ...]  # m/s
+
+
+@dataclass(frozen=True)
 class SceneConfig:
     floor_size: float
     floor_friction: float
@@ -234,6 +303,8 @@ class AppConfig:
     synthetic: SyntheticConfig
     skeleton: SkeletonConfig
     retargeting: RetargetingConfig
+    intent: IntentConfig
+    gait: GaitConfig
     scene: SceneConfig
     viewer: ViewerConfig
     third_person_camera: ThirdPersonCameraConfig
@@ -285,6 +356,28 @@ def _validate(config: AppConfig) -> None:
         raise ConfigError("disturbance.duration must be positive")
     _validate_perception(config)
     _validate_retargeting(config.retargeting)
+    _validate_intent(config.intent, config.gait)
+    if config.control.crouch_max_velocity <= 0.0:
+        raise ConfigError("control.crouch_max_velocity must be positive")
+
+
+def _validate_intent(intent: IntentConfig, gait: GaitConfig) -> None:
+    for name in ("look", "turn", "strafe", "crouch"):
+        trigger: TriggerConfig = getattr(intent, name)
+        if trigger.exit > trigger.enter or trigger.on_time < 0.0 or trigger.off_time < 0.0:
+            raise ConfigError(f"intent.{name}: need exit <= enter and non-negative dwell times")
+    if intent.turn_full_deg <= intent.turn.enter or intent.strafe_full <= intent.strafe.enter:
+        raise ConfigError("intent turn_full_deg / strafe_full must exceed their enter thresholds")
+    if intent.crouch_full_deg <= intent.crouch.exit:
+        raise ConfigError("intent.crouch_full_deg must exceed crouch.exit")
+    if intent.max_acceleration <= 0.0 or intent.max_yaw_acceleration <= 0.0:
+        raise ConfigError("intent accelerations must be positive")
+    if len(gait.speed_cadences) != len(gait.speed_values) or len(gait.speed_cadences) < 2:
+        raise ConfigError("gait.speed_cadences and speed_values need equal length >= 2")
+    if any(b <= a for a, b in zip(gait.speed_cadences, gait.speed_cadences[1:], strict=False)):
+        raise ConfigError("gait.speed_cadences must be increasing")
+    if gait.run_exit_cadence > gait.run_enter_cadence or gait.min_steps < 2:
+        raise ConfigError("gait: run_exit_cadence <= run_enter_cadence and min_steps >= 2")
 
 
 def _validate_retargeting(retargeting: RetargetingConfig) -> None:

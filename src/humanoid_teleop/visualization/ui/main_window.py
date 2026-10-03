@@ -30,11 +30,14 @@ from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig
 from humanoid_teleop.common.math import yaw_angle
 from humanoid_teleop.visualization.pose_overlay import blank_canvas, draw_pose
 from humanoid_teleop.visualization.ui.balance_view import BalanceView
+from humanoid_teleop.visualization.ui.forms import RowForm
+from humanoid_teleop.visualization.ui.intent_format import intent_rows
 from humanoid_teleop.visualization.ui.qt_images import to_qimage
 from humanoid_teleop.visualization.ui.status_format import Row, status_rows
 
 SPEED_CHOICES = (0.1, 0.25, 0.5, 1.0, 2.0)
 _SIDE_PANEL_WIDTH = 280
+_INTENT_PANEL_WIDTH = 360
 
 
 class MainWindow(QMainWindow):
@@ -65,10 +68,17 @@ class MainWindow(QMainWindow):
         self._operator.setMinimumSize(320, 200)
         self._operator.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self._operator.setStyleSheet("background-color: #111; color: #888;")
-        self._operator.setVisible(session.status().teleop is not None)
+        self._intent = RowForm("Operator intent", "intent")
+        self._intent.setFixedWidth(_INTENT_PANEL_WIDTH)
+        operator_row = QHBoxLayout()
+        operator_row.addWidget(self._operator, 1)
+        operator_row.addWidget(self._intent)
+        self._operator_row = QWidget()
+        self._operator_row.setLayout(operator_row)
+        self._operator_row.setVisible(session.status().teleop is not None)
         views = QVBoxLayout()
         views.addWidget(self._viewport, 3)
-        views.addWidget(self._operator, 2)
+        views.addWidget(self._operator_row, 2)
 
         root = QVBoxLayout()
         root.addLayout(self._build_run_controls())
@@ -223,6 +233,8 @@ class MainWindow(QMainWindow):
 
     def _show_operator(self, status: SessionStatus) -> None:
         teleop = status.teleop
+        if teleop is not None:
+            self._intent.show_rows(intent_rows(teleop.intent, teleop.locomotion_available))
         perception = teleop.perception if teleop is not None else None
         if perception is None:
             return

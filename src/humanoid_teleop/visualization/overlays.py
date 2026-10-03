@@ -17,6 +17,8 @@ COM_COLOR = (0.2, 0.85, 0.3, 1.0)
 DCM_COLOR = (1.0, 0.55, 0.1, 1.0)
 COP_COLOR = (0.25, 0.55, 1.0, 1.0)
 SUPPORT_COLOR = (1.0, 1.0, 1.0, 0.9)
+POINT_COLOR = (1.0, 0.2, 0.6, 0.9)
+POINT_RAY_LENGTH = 1.5  # m beyond the hand
 
 _MARKER_RADIUS = 0.015  # m
 _LINE_WIDTH = 0.004  # m
@@ -64,6 +66,27 @@ def _line(scene: mujoco.MjvScene, a: FloatArray, b: FloatArray, rgba: tuple[floa
         np.array([a[0], a[1], _LIFT]),
         np.array([b[0], b[1], _LIFT]),
     )
+
+
+def add_pointing_ray(scene: mujoco.MjvScene, shoulder: FloatArray, hand: FloatArray) -> None:
+    """A thin line continuing the robot's arm from the hand, where it points."""
+    direction = hand - shoulder
+    norm = float(np.linalg.norm(direction))
+    if norm < 1e-6:
+        return
+    end = hand + POINT_RAY_LENGTH * direction / norm
+    geom = _add_geom(scene)
+    if geom is None:
+        return
+    mujoco.mjv_initGeom(
+        geom,
+        mujoco.mjtGeom.mjGEOM_CAPSULE,
+        np.zeros(3),
+        np.zeros(3),
+        np.eye(3).flatten(),
+        np.array(POINT_COLOR, dtype=np.float32),
+    )
+    mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, _LINE_WIDTH, hand, end)
 
 
 def add_balance_markers(

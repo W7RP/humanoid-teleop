@@ -12,10 +12,11 @@ experiments can compare them:
 Every mode reports the same balance assessment, so their behaviour can be
 measured identically.
 
-``posture`` and ``balance`` also accept an ``UpperBodyCommand``: joint targets
-for the waist and arms (teleoperation). They are rate-limited into the joint
-references and, if enabled, get gravity-compensation feedforward. The legs
-always stay with the standing posture and the balance controller.
+``posture`` and ``balance`` also accept a ``TeleopCommand``: joint targets for
+the waist and arms plus a crouch depth (teleoperation). The desired posture is
+rate-limited into the joint references and the driven joints get
+gravity-compensation feedforward if enabled. The legs only ever follow the
+stance (standing to crouched); balance stays with the balance controller.
 """
 
 from __future__ import annotations
@@ -42,7 +43,13 @@ from humanoid_teleop.control.balance import (
     assess_balance,
 )
 from humanoid_teleop.control.joint_controller import JointPDController, JointTargets
-from humanoid_teleop.control.targets import GravityCompensation, TargetShaper, UpperBodyCommand
+from humanoid_teleop.control.targets import (
+    GravityCompensation,
+    Stance,
+    TargetShaper,
+    TeleopCommand,
+    desired_posture,
+)
 from humanoid_teleop.kinematics.robot_model import KinematicModel
 
 
@@ -57,25 +64,32 @@ class Controller(Protocol):
     @property
     def mode(self) -> str: ...
 
-    def compute(
-        self, state: RobotState, command: UpperBodyCommand | None = None
-    ) -> ControlOutput: ...
+    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput: ...
 
     def reset(self) -> None: ...
 
 
-class UpperBody:
-    """Joint references and feedforward for the operator-driven joints."""
+class PostureReference:
+    """Joint references and feedforward from the stance and the teleop command."""
 
-    def __init__(self, shaper: TargetShaper, gravity: GravityCompensation | None) -> None:
+    def __init__(
+        self,
+        shaper: TargetShaper,
+        stance: Stance,
+        driven: np.ndarray,
+        gravity: GravityCompensation | None,
+    ) -> None:
         self._shaper = shaper
+        self._stance = stance
+        self._driven = driven
         self._gravity = gravity
 
     def reset(self) -> None:
         self._shaper.reset()
 
-    def targets(self, state: RobotState, command: UpperBodyCommand | None) -> JointTargets:
-        positions = self._shaper.update(command, state.time)
+    def targets(self, state: RobotState, command: TeleopCommand | None) -> JointTargets:
+        desired = desired_posture(command, self._stance, self._driven)
+        positions = self._shaper.update(desired, state.time)
         feedforward = (
             self._gravity.torques(state) if self._gravity is not None else np.zeros_like(positions)
         )
@@ -92,7 +106,7 @@ class PassiveController:
         self._zero = np.zeros(num_joints)
         self._gravity = gravity
 
-    def compute(self, state: RobotState, command: UpperBodyCommand | None = None) -> ControlOutput:
+    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput:
         balance = assess_balance(state, self._control.balance, self._gravity)
         return ControlOutput(self._zero.copy(), balance, None)
 
@@ -104,14 +118,14 @@ class PostureController:
     mode = "posture"
 
     def __init__(
-        self, control: ControlConfig, pd: JointPDController, upper: UpperBody, gravity: float
+        self, control: ControlConfig, pd: JointPDController, upper: PostureReference, gravity: float
     ) -> None:
         self._control = control
         self._pd = pd
         self._upper = upper
         self._gravity = gravity
 
-    def compute(self, state: RobotState, command: UpperBodyCommand | None = None) -> ControlOutput:
+    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput:
         balance = assess_balance(state, self._control.balance, self._gravity)
         targets = self._upper.targets(state, command)
         torques = self._pd.torques(targets, state.joint_positions, state.joint_velocities)
@@ -128,7 +142,7 @@ class BalanceController:
         self,
         control: ControlConfig,
         pd: JointPDController,
-        upper: UpperBody,
+        upper: PostureReference,
         balance: StandingBalanceController,
         gravity: float,
     ) -> None:
@@ -138,7 +152,7 @@ class BalanceController:
         self._balance = balance
         self._gravity = gravity
 
-    def compute(self, state: RobotState, command: UpperBodyCommand | None = None) -> ControlOutput:
+    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput:
         assessment = assess_balance(state, self._control.balance, self._gravity)
         cop = self._balance.command(state, assessment)
         upper = self._upper.targets(state, command)
@@ -172,6 +186,18 @@ def _pd(rules: tuple[JointGainRule, ...], robot: RobotDescription, what: str) ->
     )
 
 
+def crouched_posture(
+    control: ControlConfig, robot: RobotDescription, keyframe: FloatArray
+) -> FloatArray:
+    """The standing posture with the crouch overrides applied."""
+    return apply_overrides(
+        standing_posture(control, robot, keyframe),
+        control.crouch_posture,
+        robot.joint_names,
+        lambda rule: rule.value,
+    )
+
+
 def driven_joints(retargeting: RetargetingConfig, robot: RobotDescription) -> np.ndarray:
     """Boolean mask of the joints an upper-body command may drive."""
     return np.array(
@@ -191,14 +217,21 @@ def build_controller(
     kinematics: KinematicModel | None = None,
 ) -> Controller:
     """``kinematics`` (its own instance) enables gravity compensation if configured."""
-    posture = standing_posture(control, robot, keyframe)
+    stance = Stance(
+        standing_posture(control, robot, keyframe), crouched_posture(control, robot, keyframe)
+    )
     driven = driven_joints(retargeting, robot)
     compensation = (
         GravityCompensation(kinematics, driven)
         if kinematics is not None and retargeting.gravity_compensation
         else None
     )
-    upper = UpperBody(TargetShaper(posture, driven, retargeting.target_max_velocity), compensation)
+    max_velocity = np.where(
+        stance.crouch_joints, control.crouch_max_velocity, retargeting.target_max_velocity
+    )
+    upper = PostureReference(
+        TargetShaper(stance.standing, max_velocity), stance, driven, compensation
+    )
     if mode == "passive":
         return PassiveController(control, robot.num_joints, gravity)
     if mode == "posture":

@@ -8,6 +8,7 @@ robot's description and state without importing the simulation layer.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 import numpy as np
 
@@ -72,6 +73,30 @@ class RobotDescription:
             if joint.name == name:
                 return i
         raise KeyError(f"no actuated joint named {name!r}")
+
+
+class GaitMode(StrEnum):
+    STAND = "STAND"
+    WALK = "WALK"
+    RUN = "RUN"
+
+
+@dataclass(frozen=True)
+class LocomotionCommand:
+    """What the operator asks the robot's legs to do (consumed by locomotion).
+
+    Velocities are in the robot's heading frame: forward, to the left, and
+    counter-clockwise yaw.
+    """
+
+    forward_velocity: float  # m/s
+    lateral_velocity: float  # m/s
+    yaw_rate: float  # rad/s
+    gait: GaitMode
+
+    @classmethod
+    def stand(cls) -> LocomotionCommand:
+        return cls(0.0, 0.0, 0.0, GaitMode.STAND)
 
 
 @dataclass(frozen=True)

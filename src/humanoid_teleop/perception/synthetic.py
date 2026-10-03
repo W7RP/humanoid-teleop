@@ -13,10 +13,12 @@ in ``motion/normalization.py`` for single-plane motions.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -261,34 +263,129 @@ def _idle(t: float) -> SyntheticBodyPose:
     return SyntheticBodyPose(torso_roll=math.radians(1.5) * math.sin(2 * math.pi * 0.3 * t))
 
 
+def _run(t: float) -> SyntheticBodyPose:
+    """Running in place at 3 steps/s: high knees, bent arms, more bounce."""
+    omega = 2 * math.pi * 1.5
+    left = max(0.0, math.sin(omega * t))
+    right = max(0.0, -math.sin(omega * t))
+    swing = math.radians(40) * math.sin(omega * t)
+    return SyntheticBodyPose(
+        torso_pitch=math.radians(8),
+        left_hip_flexion=math.radians(70) * left,
+        left_knee_flexion=math.radians(110) * left,
+        right_hip_flexion=math.radians(70) * right,
+        right_knee_flexion=math.radians(110) * right,
+        left_shoulder_flexion=-swing,
+        right_shoulder_flexion=swing,
+        left_elbow_flexion=math.radians(90),
+        right_elbow_flexion=math.radians(90),
+        root_offset=(0.0, -0.06 * max(left, right), 0.0),
+    )
+
+
+def _point(t: float) -> SyntheticBodyPose:
+    """Right arm held straight out in front at shoulder height, tiny sway."""
+    return SyntheticBodyPose(
+        right_shoulder_flexion=math.radians(85 + 2 * math.sin(2 * math.pi * 0.5 * t)),
+    )
+
+
+def _reach(t: float) -> SyntheticBodyPose:
+    """Left hand reaching forward with a bent elbow, slowly in and out."""
+    return SyntheticBodyPose(
+        left_shoulder_flexion=math.radians(58 + 7 * math.sin(2 * math.pi * 0.4 * t)),
+        left_elbow_flexion=math.radians(45),
+    )
+
+
+def _crouch(t: float) -> SyntheticBodyPose:
+    del t
+    return SyntheticBodyPose(
+        torso_pitch=math.radians(15),
+        left_hip_flexion=math.radians(60),
+        right_hip_flexion=math.radians(60),
+        left_knee_flexion=math.radians(100),
+        right_knee_flexion=math.radians(100),
+        root_offset=(0.0, 0.25, 0.0),
+    )
+
+
+def _turn(t: float) -> SyntheticBodyPose:
+    """Shoulders turned 35 degrees to the left, then to the right (6 s cycle)."""
+    side = 1.0 if (t % 6.0) < 3.0 else -1.0
+    return SyntheticBodyPose(body_yaw=side * math.radians(35))
+
+
+def _strafe(t: float) -> SyntheticBodyPose:
+    """Standing 0.5 m to the left of the start spot, then to the right (6 s cycle)."""
+    side = 1.0 if (t % 6.0) < 3.0 else -1.0
+    # The person's left is the image's right (+x) for someone facing the camera.
+    return SyntheticBodyPose(root_offset=(side * 0.5, 0.0, 0.0))
+
+
+def _stop(t: float) -> SyntheticBodyPose:
+    """Both arms raised straight overhead."""
+    del t
+    return SyntheticBodyPose(
+        left_shoulder_flexion=math.radians(170), right_shoulder_flexion=math.radians(170)
+    )
+
+
 MOTIONS: dict[str, Motion] = {
     "idle": _idle,
     "wave": _wave,
     "arms": _arms,
     "walk": _walk,
+    "run": _run,
     "look": _look,
     "lean": _lean,
     "squat": _squat,
+    "point": _point,
+    "reach": _reach,
+    "crouch": _crouch,
+    "turn": _turn,
+    "strafe": _strafe,
+    "stop": _stop,
 }
 DEMO_SEGMENT = 5.0  # s per motion in the "demo" cycle
+DEMO_MOTIONS = ("wave", "arms", "walk", "look", "lean", "squat", "point", "reach", "run")
 
 
 def _demo(t: float) -> SyntheticBodyPose:
-    names = [name for name in MOTIONS if name != "idle"]
-    return MOTIONS[names[int(t // DEMO_SEGMENT) % len(names)]](t % DEMO_SEGMENT)
+    name = DEMO_MOTIONS[int(t // DEMO_SEGMENT) % len(DEMO_MOTIONS)]
+    return MOTIONS[name](t % DEMO_SEGMENT)
 
 
 MOTIONS["demo"] = _demo
 
 
+def blend(a: SyntheticBodyPose, b: SyntheticBodyPose, weight: float) -> SyntheticBodyPose:
+    """Field-wise interpolation from ``a`` (weight 0) to ``b`` (weight 1)."""
+    values: dict[str, Any] = {}
+    for f in dataclasses.fields(SyntheticBodyPose):
+        x, y = getattr(a, f.name), getattr(b, f.name)
+        if isinstance(x, tuple):
+            values[f.name] = tuple(p + weight * (q - p) for p, q in zip(x, y, strict=True))
+        else:
+            values[f.name] = x + weight * (y - x)
+    return SyntheticBodyPose(**values)
+
+
 class SyntheticPoseSource:
     """Generated poses at a fixed rate; deterministic for a given seed."""
 
-    def __init__(self, motion: str, config: SyntheticConfig, duration: float | None = None):
-        if motion not in MOTIONS:
+    def __init__(
+        self,
+        motion: str,
+        config: SyntheticConfig,
+        duration: float | None = None,
+        motion_function: Motion | None = None,
+    ):
+        """``motion`` names an entry of MOTIONS, or labels ``motion_function`` if given."""
+        if motion_function is None and motion not in MOTIONS:
             raise SourceError(f"unknown synthetic motion {motion!r}; choose from {sorted(MOTIONS)}")
         self._name = motion
-        self._motion = MOTIONS[motion]
+        self._motion = motion_function or MOTIONS[motion]
         self._config = config
         self._duration = duration
         self._rng = np.random.default_rng(config.seed)

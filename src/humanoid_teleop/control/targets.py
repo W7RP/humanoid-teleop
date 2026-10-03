@@ -1,11 +1,14 @@
-"""Upper-body commands: merging, rate limiting and gravity feedforward.
+"""Teleoperation commands: merging, rate limiting and gravity feedforward.
 
-Teleoperation targets arrive at camera rate (30 Hz) and can jump, while the
-controller runs at 500 Hz. Each control step the reference moves toward the
-command at no more than ``max_velocity`` (rad/s), which turns a step into a
-ramp. Joints the command leaves as NaN, or every driven joint when no command
-is active, head back to the standing posture through the same limiter, so
-switching teleoperation on or off is never a jump.
+A ``TeleopCommand`` carries joint targets for the operator-driven joints
+(waist and arms, NaN = keep the posture) and a crouch depth, which moves the
+stance between the standing and crouched postures. Targets arrive at camera
+rate (30 Hz) and can jump, while the controller runs at 500 Hz. Each control
+step the reference moves toward the desired posture no faster than a
+per-joint velocity limit (slower for the legs), which turns a step into a
+ramp. Without a command the reference eases back to the standing posture
+through the same limiter, so switching teleoperation on or off is never a
+jump.
 """
 
 from __future__ import annotations
@@ -20,20 +23,51 @@ from humanoid_teleop.kinematics.robot_model import KinematicModel
 
 
 @dataclass(frozen=True)
-class UpperBodyCommand:
-    joint_targets: FloatArray  # one per joint; NaN = use the standing posture
+class TeleopCommand:
+    joint_targets: FloatArray  # one per joint; NaN = use the stance posture
+    crouch_depth: float  # 0 standing .. 1 fully crouched
     timestamp: float  # source time of the pose it came from
 
 
+@dataclass(frozen=True)
+class Stance:
+    """Postures between standing (depth 0) and fully crouched (depth 1)."""
+
+    standing: FloatArray
+    crouched: FloatArray
+
+    @property
+    def crouch_joints(self) -> np.ndarray:
+        return np.asarray(self.standing != self.crouched)
+
+    def posture(self, depth: float) -> FloatArray:
+        weight = min(1.0, max(0.0, depth))
+        return np.asarray(self.standing + weight * (self.crouched - self.standing))
+
+
+def desired_posture(
+    command: TeleopCommand | None, stance: Stance, driven: np.ndarray
+) -> FloatArray:
+    """The posture a command asks for: stance at its crouch depth, driven joints overlaid."""
+    if command is None:
+        return stance.standing.copy()
+    desired = stance.posture(command.crouch_depth)
+    wanted = np.asarray(driven, dtype=bool) & ~np.isnan(command.joint_targets)
+    desired[wanted] = command.joint_targets[wanted]
+    return desired
+
+
 class TargetShaper:
-    def __init__(self, posture: FloatArray, driven: np.ndarray, max_velocity: float) -> None:
-        if max_velocity <= 0.0:
+    """Moves a joint reference toward a desired posture at limited joint speed."""
+
+    def __init__(self, initial: FloatArray, max_velocity: FloatArray | float) -> None:
+        limits = np.broadcast_to(np.asarray(max_velocity, dtype=np.float64), np.shape(initial))
+        if np.any(limits <= 0.0):
             raise ValueError("max_velocity must be positive")
-        self._posture = np.asarray(posture, dtype=np.float64)
-        self._driven = np.asarray(driven, dtype=bool)
-        self._max_velocity = max_velocity
-        self._reference = self._posture.copy()
-        self._velocity = np.zeros_like(self._posture)
+        self._initial = np.asarray(initial, dtype=np.float64)
+        self._max_velocity = limits.copy()
+        self._reference = self._initial.copy()
+        self._velocity = np.zeros_like(self._initial)
         self._time: float | None = None
 
     @property
@@ -46,15 +80,11 @@ class TargetShaper:
         return self._velocity.copy()
 
     def reset(self) -> None:
-        self._reference = self._posture.copy()
-        self._velocity = np.zeros_like(self._posture)
+        self._reference = self._initial.copy()
+        self._velocity = np.zeros_like(self._initial)
         self._time = None
 
-    def update(self, command: UpperBodyCommand | None, time: float) -> FloatArray:
-        desired = self._posture.copy()
-        if command is not None:
-            wanted = self._driven & ~np.isnan(command.joint_targets)
-            desired[wanted] = command.joint_targets[wanted]
+    def update(self, desired: FloatArray, time: float) -> FloatArray:
         dt = 0.0 if self._time is None else max(0.0, time - self._time)
         self._time = time
         limit = self._max_velocity * dt

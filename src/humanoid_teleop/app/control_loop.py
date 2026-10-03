@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from humanoid_teleop.control.controller import Controller, ControlOutput
-from humanoid_teleop.control.targets import UpperBodyCommand
+from humanoid_teleop.control.targets import TeleopCommand
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
 
 
@@ -25,7 +25,7 @@ class ControlLoop:
         self._observer = observer
         self._decimation = decimation
         self.controller = controller
-        self.command: UpperBodyCommand | None = None  # upper-body teleoperation, if any
+        self.command: TeleopCommand | None = None  # upper-body teleoperation, if any
         self._phase = 0
         self._last: ControlOutput | None = None
 

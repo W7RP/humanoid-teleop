@@ -23,21 +23,27 @@ from humanoid_teleop.app.teleop_input import SimClockTeleopInput, TeleopInput
 from humanoid_teleop.common.config import AppConfig, control_decimation
 from humanoid_teleop.common.logging import fields
 from humanoid_teleop.common.math import tilt_angle, yaw_angle
-from humanoid_teleop.common.types import RobotState
+from humanoid_teleop.common.types import LocomotionCommand, RobotState
 from humanoid_teleop.control.balance import (
     BalanceAssessment,
     BalanceStatus,
     CopCommand,
     RecoveryTracker,
 )
-from humanoid_teleop.control.controller import Controller, build_controller, standing_posture
-from humanoid_teleop.control.targets import UpperBodyCommand
+from humanoid_teleop.control.controller import (
+    Controller,
+    build_controller,
+    crouched_posture,
+    standing_posture,
+)
+from humanoid_teleop.control.targets import Stance, TeleopCommand
 from humanoid_teleop.kinematics.robot_model import KinematicModel
+from humanoid_teleop.motion.intent import Intent, IntentFrame
 from humanoid_teleop.retargeting.upper_body import TeleopResult, UpperBodyTeleop
 from humanoid_teleop.simulation.environment import build_world
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
 from humanoid_teleop.visualization.cameras import OffscreenRenderer, RgbImage, third_person_camera
-from humanoid_teleop.visualization.overlays import add_balance_markers
+from humanoid_teleop.visualization.overlays import add_balance_markers, add_pointing_ray
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +76,14 @@ class TeleopStatus:
     perception: PerceptionResult | None  # latest pose (for display)
     result: TeleopResult | None  # latest retargeting/IK result
     hand_errors: dict[str, float]  # goal vs actual robot hand (m), per driven arm
+    intent: IntentFrame | None  # what the operator means (None before the first pose)
+    # Locomotion commands are produced but not executed until a walking
+    # controller exists; the robot holds its stance (graceful degradation).
+    locomotion_available: bool
+
+    @property
+    def locomotion(self) -> LocomotionCommand:
+        return self.intent.command if self.intent is not None else LocomotionCommand.stand()
 
 
 @dataclass(frozen=True)
@@ -112,6 +126,9 @@ class SimulationSession:
         self._gravity = float(np.linalg.norm(config.simulation.gravity))
         keyframe = self._sim.keyframe_joint_positions
         self._posture = standing_posture(config.control, self._sim.robot, keyframe)
+        self._stance = Stance(
+            self._posture, crouched_posture(config.control, self._sim.robot, keyframe)
+        )
         self._model = model
         self._controllers: dict[str, Controller] = {}
         self._teleop = UpperBodyTeleop(
@@ -120,6 +137,8 @@ class SimulationSession:
         self._teleop_input: TeleopInput | None = None
         self._teleop_enabled = True
         self._teleop_result: TeleopResult | None = None
+        self._intent: IntentFrame | None = None
+        self._last_primary: Intent | None = None
         self._last_pose_time = -math.inf
         self._loop = ControlLoop(
             self._sim,
@@ -208,6 +227,8 @@ class SimulationSession:
         self._loop.reset()
         self._teleop.reset()
         self._teleop_result = None
+        self._intent = None
+        self._last_primary = None
         self._last_pose_time = -math.inf
         if isinstance(self._teleop_input, SimClockTeleopInput):
             self._teleop_input.restart_clock(self._sim.time)
@@ -258,15 +279,31 @@ class SimulationSession:
             return
         now = self._sim.time
         result = self._teleop_input.poll(now)
+        if result is not None:
+            self._note_intent(result.intent)
         if result is not None and result.skeleton is not None:
             self._last_pose_time = now
-            self._teleop_result = self._teleop.update(result.skeleton)
+            depth = result.intent.crouch_depth
+            self._teleop_result = self._teleop.update(result.skeleton, self._stance.posture(depth))
             if self._teleop_enabled:
-                self._loop.command = UpperBodyCommand(
-                    self._teleop_result.joint_targets, result.raw.timestamp
+                self._loop.command = TeleopCommand(
+                    self._teleop_result.joint_targets, depth, result.raw.timestamp
                 )
         if now - self._last_pose_time > self._config.retargeting.pose_timeout:
             self._loop.command = None
+
+    def _note_intent(self, intent: IntentFrame) -> None:
+        self._intent = intent
+        if intent.primary != self._last_primary:
+            log.info(
+                "operator intent",
+                extra=fields(
+                    intent=intent.primary.value,
+                    active=",".join(sorted(i.value for i in intent.active)) or "-",
+                    sim_time=self._sim.time,
+                ),
+            )
+            self._last_primary = intent.primary
 
     def close(self) -> None:
         self.detach_teleop()
@@ -278,13 +315,33 @@ class SimulationSession:
         if self._renderer is None:
             return None
         output = self._loop.last_output
-        if not show_balance or output is None:
-            return self._renderer.render(self._sim.data, self._camera)
-        return self._renderer.render(
-            self._sim.data,
-            self._camera,
-            lambda scene: add_balance_markers(scene, output.balance, output.cop),
-        )
+        rays = self.pointing_rays()
+
+        def decorate(scene: mujoco.MjvScene) -> None:
+            if show_balance and output is not None:
+                add_balance_markers(scene, output.balance, output.cop)
+            for shoulder, hand in rays:
+                add_pointing_ray(scene, shoulder, hand)
+
+        return self._renderer.render(self._sim.data, self._camera, decorate)
+
+    def pointing_rays(self) -> list[tuple[np.ndarray, np.ndarray]]:
+        """World (shoulder, hand) of each robot arm whose operator arm is pointing."""
+        intent = self._intent
+        if intent is None or self._loop.command is None:
+            return []
+        data, rays = self._sim.data, []
+        for side, arm in (
+            ("left", self._config.retargeting.left_arm),
+            ("right", self._config.retargeting.right_arm),
+        ):
+            if intent.arms[side].intent is not Intent.POINT:
+                continue
+            shoulder = data.body(arm.shoulder_body).xpos.copy()
+            hand_body = data.body(arm.hand_body)
+            hand = hand_body.xpos + hand_body.xmat.reshape(3, 3) @ np.array(arm.hand_offset)
+            rays.append((shoulder, hand))
+        return rays
 
     def status(self) -> SessionStatus:
         output = self._loop.last_output
@@ -320,6 +377,8 @@ class SimulationSession:
                 if result is not None and active
                 else {}
             ),
+            intent=self._intent,
+            locomotion_available=False,
         )
 
     def _controller(self, mode: str) -> Controller:

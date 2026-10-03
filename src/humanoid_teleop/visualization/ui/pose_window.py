@@ -12,8 +12,6 @@ from PySide6.QtGui import QCloseEvent, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -25,33 +23,13 @@ from PySide6.QtWidgets import (
 from humanoid_teleop.app.perception_runner import PerceptionRunner
 from humanoid_teleop.common.config import FILTER_KINDS, FilterKind, as_filter_kind
 from humanoid_teleop.visualization.pose_overlay import blank_canvas, draw_pose
+from humanoid_teleop.visualization.ui.forms import RowForm
+from humanoid_teleop.visualization.ui.intent_format import intent_rows
 from humanoid_teleop.visualization.ui.pose_format import angle_rows, stats_rows
 from humanoid_teleop.visualization.ui.qt_images import to_qimage
 from humanoid_teleop.visualization.ui.skeleton_view import SkeletonView
 
 _SIDE_PANEL_WIDTH = 340
-
-
-class _Form(QGroupBox):
-    """A titled form whose rows are created on first use and updated in place."""
-
-    def __init__(self, title: str, prefix: str) -> None:
-        super().__init__(title)
-        self._prefix = prefix
-        self._layout = QFormLayout()
-        self.setLayout(self._layout)
-        self._labels: dict[str, QLabel] = {}
-
-    def show_rows(self, rows: list[tuple[str, str]]) -> None:
-        for title, text in rows:
-            label = self._labels.get(title)
-            if label is None:
-                label = QLabel()
-                label.setObjectName(f"{self._prefix}_{title}")
-                label.setWordWrap(True)
-                self._labels[title] = label
-                self._layout.addRow(title, label)
-            label.setText(text)
 
 
 class PoseWindow(QMainWindow):
@@ -80,8 +58,12 @@ class PoseWindow(QMainWindow):
         self._video.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self._video.setStyleSheet("background-color: #111; color: #888;")
 
+        self._intent = RowForm("Operator intent", "intent")
+        video_column = QVBoxLayout()
+        video_column.addWidget(self._video, 1)
+        video_column.addWidget(self._intent)
         body = QHBoxLayout()
-        body.addWidget(self._video, 1)
+        body.addLayout(video_column, 1)
         body.addWidget(self._build_side_panel())
         root = QVBoxLayout()
         root.addLayout(self._build_controls(filter_kind))
@@ -115,8 +97,8 @@ class PoseWindow(QMainWindow):
 
     def _build_side_panel(self) -> QWidget:
         self._skeleton_view = SkeletonView()
-        self._angles = _Form("Joint angles", "angle")
-        self._stats = _Form("Pipeline", "stat")
+        self._angles = RowForm("Joint angles", "angle")
+        self._stats = RowForm("Pipeline", "stat")
         side = QVBoxLayout()
         side.addWidget(self._skeleton_view, 1)
         side.addWidget(self._angles)
@@ -136,7 +118,9 @@ class PoseWindow(QMainWindow):
         self._stats.show_rows(stats_rows(self._description, self._filter_kind, stats, result))
         if result is None:
             self._angles.show_rows(angle_rows(None))
+            self._intent.show_rows(intent_rows(None))
             return
+        self._intent.show_rows(intent_rows(result.intent))
         frame = result.sample.frame
         image = frame.image if frame is not None else blank_canvas(*self._canvas_size)
         if self._show_raw.isChecked():

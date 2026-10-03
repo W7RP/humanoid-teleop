@@ -121,7 +121,9 @@ class UpperBodyTeleop:
         for side, arm in self._arms.items():
             self._previous[side] = self._posture[arm.joints].copy()
 
-    def update(self, skeleton: HumanSkeleton) -> TeleopResult:
+    def update(self, skeleton: HumanSkeleton, stance: FloatArray | None = None) -> TeleopResult:
+        """Joint targets for ``skeleton``; ``stance`` is the leg posture (e.g. crouched)."""
+        base = self._posture if stance is None else np.asarray(stance, dtype=np.float64)
         goal = self._retargeter.goal(skeleton)
         targets = np.full(self._robot.num_joints, np.nan)
         for axis, value in (
@@ -132,7 +134,8 @@ class UpperBodyTeleop:
             if value is not None:
                 targets[self._waist[axis]] = value
         # Keep-out boxes where the hips will be relative to the torso.
-        waist_configuration = np.where(np.isnan(targets), self._posture, targets)
+        # (and of the thighs, which come forward as the robot crouches).
+        waist_configuration = np.where(np.isnan(targets), base, targets)
         self._keep_out = self._boxes(waist_configuration)
         solutions: dict[str, ArmSolution] = {}
         for side, arm in self._arms.items():

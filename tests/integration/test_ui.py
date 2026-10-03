@@ -148,3 +148,20 @@ def test_main_window_shows_teleop_and_toggles_it(qt_app: QApplication, config: A
         assert _label(window, "status_teleop").text() == "OFF"
     finally:
         window.close()  # closes the session and its pose source
+
+
+def test_intent_panel_shows_the_operator_intent(qt_app: QApplication, config: AppConfig) -> None:
+    from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
+    from humanoid_teleop.app.teleop_input import SimClockTeleopInput
+
+    session = SimulationSession(config)
+    pipeline = PerceptionPipeline(open_pose_source("synthetic:walk", config), config, "none")
+    session.attach_teleop(SimClockTeleopInput(pipeline))
+    window = MainWindow(session, config.viewer.frame_rate, config.disturbance)
+    try:
+        session.advance(1500)  # 3 s of walking in place
+        QTest.qWait(100)
+        assert _label(window, "intent_Intent").text() == "WALK"
+        assert "not yet available" in _label(window, "intent_Locomotion").text()
+    finally:
+        window.close()

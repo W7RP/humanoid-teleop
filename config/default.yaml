@@ -23,6 +23,76 @@ simulation:
   fall_height_threshold: 0.45
   fall_tilt_threshold_deg: 60.0
 
+intent:
+  # Every intent is a debounced condition: it turns on once the measured value
+  # passes `enter` for `on_time` seconds and off once it drops below `exit`
+  # for `off_time`. The gap between enter and exit stops flicker at the edge.
+  look:   {enter: 20.0, exit: 12.0, on_time: 0.2, off_time: 0.3}    # |head yaw|, deg
+  # Turning the shoulders steers (head yaw is looking, relative to the torso).
+  turn:   {enter: 15.0, exit: 10.0, on_time: 0.3, off_time: 0.3}    # |body yaw|, deg
+  turn_full_deg: 45.0       # body yaw giving the full yaw rate
+  max_yaw_rate: 0.8         # rad/s
+  # Stepping sideways out of the calibrated neutral spot strafes. The offset is
+  # measured in the image and normalized by torso length, so it doesn't depend
+  # on distance to the camera.
+  strafe: {enter: 0.35, exit: 0.25, on_time: 0.3, off_time: 0.3}    # torso lengths
+  strafe_full: 1.0
+  max_lateral_velocity: 0.3 # m/s
+  calibration_time: 1.0     # s of standing still that sets the neutral spot
+  # Both knees bent (the smaller flexion of the two, so walking doesn't count).
+  crouch: {enter: 35.0, exit: 25.0, on_time: 0.3, off_time: 0.3}    # deg
+  crouch_full_deg: 90.0
+  point:
+    max_elbow_deg: 25.0     # straight arm
+    min_elevation_deg: 50.0
+    max_hand_speed: 0.3     # m/s: held, not swinging
+    # Hand speed is displacement over this window. Frame-to-frame differences
+    # of 10 mm-noisy landmarks read 0.29 m/s for a hand held still.
+    stillness_window: 0.3
+    on_time: 0.3
+    off_time: 0.3
+  reach:
+    min_forward: 0.45       # hand ahead of the shoulder by this fraction of arm length
+    # Above walking arm swing (25 deg in the synthetic gait), which otherwise
+    # read as a reach on every forward swing.
+    min_elevation_deg: 35.0
+    max_elevation_deg: 120.0
+    max_elbow_deg: 70.0
+    # Longer than the arm spends passing through the reach zone on its way up
+    # to a point (which was briefly reported as REACH at 0.2 s).
+    on_time: 0.4
+    off_time: 0.3
+  # Both wrists above the head: halt all locomotion while held.
+  stop_on_time: 0.3
+  stop_off_time: 0.5
+  operator_lost_timeout: 2.0  # s without a skeleton: reset and recalibrate
+  # Low-pass on the decision signals (head and body yaw, knee flexion, sideways
+  # offset, hand speed). Intents tolerate more lag than retargeting, which keeps
+  # the lightly filtered landmarks. Without it, 30 mm landmark noise made LOOK
+  # stick on and a held point read as moving.
+  feature_time_constant: 0.15
+  max_acceleration: 1.0       # m/s^2 on forward and lateral velocity commands
+  max_yaw_acceleration: 2.0   # rad/s^2
+
+gait:
+  # Walking in place is read from the difference of the two hip-flexion
+  # angles (left minus right), which swings positive and negative as the
+  # knees lift alternately. A step is a crossing of +/- lift_band_deg.
+  signal_time_constant: 0.08  # s, low-pass on the hip-flexion difference
+  # 12 deg let 30 mm landmark noise fake steps; real stepping in place lifts
+  # the thigh 30-60 deg, so the difference swings far beyond 20.
+  lift_band_deg: 20.0
+  min_steps: 2              # alternating steps before WALK is declared
+  step_timeout: 0.9         # s without a step ends the gait
+  min_step_interval: 0.15   # s: faster "steps" are noise
+  cadence_window: 4         # steps whose median interval gives the cadence
+  run_enter_cadence: 2.6    # steps/s
+  run_exit_cadence: 2.3
+  backward_lean_deg: 10.0   # leaning back this far while stepping walks backward
+  # Cadence -> forward speed, piecewise linear (and flat beyond the ends).
+  speed_cadences: [1.0, 2.0, 2.6, 3.5]  # steps/s
+  speed_values:   [0.2, 0.5, 0.9, 1.5]  # m/s
+
 scene:
   floor_size: 20.0          # half-extent of the visible floor plane (m)
   floor_friction: 1.0       # sliding friction coefficient of the floor
@@ -88,6 +158,14 @@ control:
     - {match: hip_pitch, value: -0.2}
     - {match: knee, value: 0.4}
     - {match: ankle_pitch, value: -0.2}
+  # Fully crouched (CROUCH intent at full depth), same hip = -a, knee = 2a,
+  # ankle = -a pattern. a = 0.7 lowers the pelvis 17 cm and stands STABLE;
+  # a = 0.9 fell: the ankle pitch limit (-0.87 rad) stops the foot staying flat.
+  crouch_posture:
+    - {match: hip_pitch, value: -0.7}
+    - {match: knee, value: 1.4}
+    - {match: ankle_pitch, value: -0.7}
+  crouch_max_velocity: 1.0  # rad/s on the leg joints while crouching or rising
   # Joint PD gains (kp N m/rad, kd N m s/rad), first match wins.
   # "posture" holds every joint stiffly, ankles included, with no COM
   # feedback. A stiff-ankle inverted pendulum only stands if the total ankle

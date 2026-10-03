@@ -206,6 +206,7 @@ def build_skeleton(
         body_to_camera=body_to_camera,
         shoulder_width=shoulder_width,
         torso_length=float(np.linalg.norm(shoulder_mid - hip_mid)),
+        image_size=pose.image_size,
         root_image=root_image,
         torso_image_length=float(np.linalg.norm(torso_pixels)) / height,
         angles=angles,

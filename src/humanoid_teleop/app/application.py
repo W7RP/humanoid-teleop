@@ -113,7 +113,17 @@ def _teleop_fields(status: SessionStatus) -> dict[str, object]:
     if teleop is None:
         return {}
     errors = {f"hand_err_{side}_mm": 1000 * e for side, e in teleop.hand_errors.items()}
-    return {"teleop": "on" if teleop.active else "idle", **errors}
+    fields_: dict[str, object] = {"teleop": "on" if teleop.active else "idle", **errors}
+    if teleop.intent is not None:
+        command = teleop.locomotion
+        fields_ |= {
+            "intent": ",".join(sorted(i.value for i in teleop.intent.active)) or "IDLE",
+            "cmd_v": command.forward_velocity,
+            "cmd_vy": command.lateral_velocity,
+            "cmd_yaw": command.yaw_rate,
+            "crouch": teleop.intent.crouch_depth,
+        }
+    return fields_
 
 
 def run_snapshot(config: AppConfig, sim_time: float, output: Path) -> int:

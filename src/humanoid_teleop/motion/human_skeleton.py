@@ -77,6 +77,7 @@ class HumanSkeleton:
     body_to_camera: FloatArray  # (3, 3): columns are the body axes in camera axes
     shoulder_width: float  # m: the person's own proportions, for retargeting
     torso_length: float  # m, hip midpoint to shoulder midpoint
+    image_size: tuple[int, int]  # (width, height) of the source image, pixels
     root_image: FloatArray  # (2,) hip midpoint in normalized image coordinates
     torso_image_length: float  # torso length in normalized image units (distance proxy)
     angles: JointAngles
