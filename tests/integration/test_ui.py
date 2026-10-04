@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QWidget
 
@@ -162,6 +163,18 @@ def test_intent_panel_shows_the_operator_intent(qt_app: QApplication, config: Ap
         session.advance(1500)  # 3 s of walking in place
         QTest.qWait(100)
         assert _label(window, "intent_Intent").text() == "WALK"
-        assert "not yet available" in _label(window, "intent_Locomotion").text()
+        assert _label(window, "intent_Locomotion").text() == "executing"
+        assert _label(window, "status_walk_phase").text() == "STEPPING (operator)"
     finally:
         window.close()
+
+
+def test_drive_keys_walk_the_robot(window: MainWindow, session: SimulationSession) -> None:
+    QTest.keyPress(window, Qt.Key.Key_W)
+    assert session.status().drive_source == "manual"
+    session.advance(2000)  # 4 s
+    QTest.qWait(100)
+    assert _label(window, "status_walk_phase").text() == "STEPPING (manual)"
+    assert _label(window, "status_walk_cmd").text() == "+0.25 +0.00 +0.00"
+    QTest.keyRelease(window, Qt.Key.Key_W)
+    assert session.status().drive_source == "none"

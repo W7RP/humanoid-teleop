@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from humanoid_teleop.common.types import LocomotionCommand
 from humanoid_teleop.control.controller import Controller, ControlOutput
 from humanoid_teleop.control.targets import TeleopCommand
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
@@ -26,6 +27,7 @@ class ControlLoop:
         self._decimation = decimation
         self.controller = controller
         self.command: TeleopCommand | None = None  # upper-body teleoperation, if any
+        self.locomotion: LocomotionCommand | None = None  # walking velocity, if any
         self._phase = 0
         self._last: ControlOutput | None = None
 
@@ -37,12 +39,15 @@ class ControlLoop:
         self._phase = 0
         self._last = None
         self.command = None
+        self.locomotion = None
         self.controller.reset()
 
     def run(self, num_steps: int) -> None:
         for _ in range(num_steps):
             if self._phase == 0:
-                self._last = self.controller.compute(self._sim.state(), self.command)
+                self._last = self.controller.compute(
+                    self._sim.state(), self.command, self.locomotion
+                )
                 self._sim.set_joint_torques(self._last.torques)
                 if self._observer is not None:
                     self._observer(self._last)

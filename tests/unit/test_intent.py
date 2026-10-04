@@ -92,7 +92,7 @@ def test_crouch_depth_and_gait_suppression(config: AppConfig) -> None:
 def test_stop_zeroes_locomotion_immediately(config: AppConfig) -> None:
     frames = _run(config, [("idle", 1.0), ("walk", 4.0), ("stop", 1.0)])
     walking = frames[round(4.5 * RATE)]
-    assert walking.command.forward_velocity > 0.3
+    assert walking.command.forward_velocity > 0.05
     stopped = next(f for f in frames if Intent.STOP in f.active)
     assert stopped.command.forward_velocity == 0.0 and stopped.command.gait is GaitMode.STAND
     assert not ({Intent.POINT, Intent.REACH} & frames[-1].active)  # raised arms aren't a point

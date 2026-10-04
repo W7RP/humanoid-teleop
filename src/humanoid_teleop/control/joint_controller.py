@@ -58,7 +58,17 @@ class JointPDController:
     def kd(self) -> FloatArray:
         return self._kd
 
-    def torques(self, targets: JointTargets, q: FloatArray, qd: FloatArray) -> FloatArray:
+    def torques(
+        self,
+        targets: JointTargets,
+        q: FloatArray,
+        qd: FloatArray,
+        kp: FloatArray | None = None,
+        kd: FloatArray | None = None,
+    ) -> FloatArray:
+        """PD + feedforward; ``kp``/``kd`` override the configured gains for this call."""
+        kp = self._kp if kp is None else kp
+        kd = self._kd if kd is None else kd
         q_ref = np.clip(targets.positions, self._lower, self._upper)
-        tau = self._kp * (q_ref - q) + self._kd * (targets.velocities - qd) + targets.feedforward
+        tau = kp * (q_ref - q) + kd * (targets.velocities - qd) + targets.feedforward
         return np.clip(tau, -self._torque_limits, self._torque_limits)

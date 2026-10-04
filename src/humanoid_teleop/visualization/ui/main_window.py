@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QPixmap
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -30,13 +30,14 @@ from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig
 from humanoid_teleop.common.math import yaw_angle
 from humanoid_teleop.visualization.pose_overlay import blank_canvas, draw_pose
 from humanoid_teleop.visualization.ui.balance_view import BalanceView
+from humanoid_teleop.visualization.ui.drive_keys import DRIVE_HELP, DRIVE_KEYS, drive_command
 from humanoid_teleop.visualization.ui.forms import RowForm
 from humanoid_teleop.visualization.ui.intent_format import intent_rows
 from humanoid_teleop.visualization.ui.qt_images import to_qimage
 from humanoid_teleop.visualization.ui.status_format import Row, status_rows
 
 SPEED_CHOICES = (0.1, 0.25, 0.5, 1.0, 2.0)
-_SIDE_PANEL_WIDTH = 280
+_SIDE_PANEL_WIDTH = 300
 _INTENT_PANEL_WIDTH = 360
 
 
@@ -59,6 +60,10 @@ class MainWindow(QMainWindow):
         self._viewport.setMinimumSize(640, 360)
         self._viewport.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self._viewport.setStyleSheet("background-color: #111; color: #888;")
+        # Drive keys reach the window from the viewport; a focused combo box
+        # would eat letters for its own search.
+        self._viewport.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._held_keys: frozenset[str] = frozenset()
 
         # The operator panel sits under the robot view, where the robot's
         # first-person camera will join it (Milestone 7).
@@ -91,6 +96,7 @@ class MainWindow(QMainWindow):
         container.setLayout(root)
         self.setCentralWidget(container)
         self.resize(1320, 820)
+        self._viewport.setFocus()
 
         self._last_tick = time.perf_counter()
         self._timer = QTimer(self)
@@ -156,6 +162,9 @@ class MainWindow(QMainWindow):
         controls.addWidget(self._markers)
         controls.addWidget(self._teleop)
         controls.addStretch(1)
+        drive_help = QLabel(DRIVE_HELP)
+        drive_help.setStyleSheet("color: #888;")
+        controls.addWidget(drive_help)
         return controls
 
     def _build_disturbance_controls(self) -> QHBoxLayout:
@@ -191,6 +200,7 @@ class MainWindow(QMainWindow):
         self._refresh()
 
     def _reset(self) -> None:
+        self._release_drive()
         self._session.reset()
         self._refresh()
 
@@ -206,6 +216,34 @@ class MainWindow(QMainWindow):
 
     def _push(self, force: float) -> None:
         self._session.push(PushDirection(self._direction.currentData()), force)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt override)
+        if not self._drive_key(event, pressed=True):
+            super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt override)
+        if not self._drive_key(event, pressed=False):
+            super().keyReleaseEvent(event)
+
+    def _drive_key(self, event: QKeyEvent, pressed: bool) -> bool:
+        key = event.text().upper()
+        if key not in DRIVE_KEYS:
+            return False
+        if not event.isAutoRepeat():
+            self._held_keys = self._held_keys | {key} if pressed else self._held_keys - {key}
+            self._session.drive(drive_command(self._held_keys, self._session.drive_envelope))
+        return True
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 (Qt override)
+        # Key releases are not delivered to an inactive window: stop on switching away.
+        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
+            self._release_drive()
+        super().changeEvent(event)
+
+    def _release_drive(self) -> None:
+        if self._held_keys:
+            self._held_keys = frozenset()
+            self._session.drive(None)
 
     def _on_tick(self) -> None:
         now = time.perf_counter()

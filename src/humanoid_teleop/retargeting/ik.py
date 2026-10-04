@@ -89,9 +89,16 @@ class InverseKinematics:
     def _step(self, jacobian: FloatArray, residual: FloatArray, q: FloatArray) -> FloatArray:
         s = self._settings
         n = len(q)
-        damped = jacobian.T @ np.linalg.inv(
-            jacobian @ jacobian.T + s.damping**2 * np.eye(len(jacobian))
-        )
+        rows, cols = jacobian.shape
+        if rows > cols:
+            # More task rows than joints (a full foot pose from three points):
+            # the identical damped solution, but inverting the smaller,
+            # well-conditioned matrix.
+            damped = np.linalg.solve(
+                jacobian.T @ jacobian + s.damping**2 * np.eye(cols), jacobian.T
+            )
+        else:
+            damped = jacobian.T @ np.linalg.inv(jacobian @ jacobian.T + s.damping**2 * np.eye(rows))
         # The projector must come from the exact pseudo-inverse: with the damped
         # one, J+ J is not a projector near singularities (a stretched arm), and
         # the posture pull leaks into the task and drags the hand off target.

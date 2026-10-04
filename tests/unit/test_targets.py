@@ -49,3 +49,12 @@ def test_returning_to_posture_is_a_ramp_and_reset_is_exact() -> None:
 def test_invalid_velocity_is_rejected() -> None:
     with pytest.raises(ValueError):
         TargetShaper(STAND, max_velocity=np.array([1.0, 0.0, 1.0, 1.0]))
+
+
+def test_speed_cap_lowers_every_joint_limit_for_one_update() -> None:
+    shaper = TargetShaper(STAND, max_velocity=np.array([2.0, 2.0, 1.0, 1.0]))
+    shaper.update(STAND, 0.0)
+    capped = shaper.update(np.array([1.0, 0.5, -0.7, 1.4]), 0.1, speed_cap=0.5)
+    np.testing.assert_allclose(capped, [0.05, 0.5, -0.25, 0.45])
+    uncapped = shaper.update(np.array([1.0, 0.5, -0.7, 1.4]), 0.2)
+    np.testing.assert_allclose(uncapped, [0.25, 0.5, -0.35, 0.55])

@@ -21,6 +21,8 @@ stance (standing to crouched); balance stays with the balance controller.
 
 from __future__ import annotations
 
+import dataclasses
+import math
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -29,15 +31,17 @@ import numpy as np
 from humanoid_teleop.common.config import (
     ControlConfig,
     JointGainRule,
+    LocomotionConfig,
     RetargetingConfig,
     RobotConfig,
 )
 from humanoid_teleop.common.joint_rules import apply_overrides, resolve_joint_values
 from humanoid_teleop.common.math import FloatArray
-from humanoid_teleop.common.types import RobotDescription, RobotState
+from humanoid_teleop.common.types import LocomotionCommand, RobotDescription, RobotState
 from humanoid_teleop.control.balance import (
     AnkleJoints,
     BalanceAssessment,
+    BalanceStatus,
     CopCommand,
     StandingBalanceController,
     assess_balance,
@@ -51,20 +55,27 @@ from humanoid_teleop.control.targets import (
     desired_posture,
 )
 from humanoid_teleop.kinematics.robot_model import KinematicModel
+from humanoid_teleop.locomotion.gait_controller import WalkingController, WalkingOutput
 
 
 @dataclass(frozen=True)
 class ControlOutput:
     torques: FloatArray
     balance: BalanceAssessment
-    cop: CopCommand | None  # only the balance controller commands a CoP
+    cop: CopCommand | None  # only the standing balance controller commands an ankle CoP
+    walking: WalkingOutput | None = None  # set while the walking controller is active
 
 
 class Controller(Protocol):
     @property
     def mode(self) -> str: ...
 
-    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput: ...
+    def compute(
+        self,
+        state: RobotState,
+        command: TeleopCommand | None = None,
+        locomotion: LocomotionCommand | None = None,
+    ) -> ControlOutput: ...
 
     def reset(self) -> None: ...
 
@@ -83,13 +94,34 @@ class PostureReference:
         self._stance = stance
         self._driven = driven
         self._gravity = gravity
+        self._smoothed: FloatArray | None = None
+        self._smoothed_time = 0.0
 
     def reset(self) -> None:
         self._shaper.reset()
+        self._smoothed = None
 
-    def targets(self, state: RobotState, command: TeleopCommand | None) -> JointTargets:
+    def targets(
+        self,
+        state: RobotState,
+        command: TeleopCommand | None,
+        speed_cap: float | None = None,
+        smoothing: float | None = None,
+    ) -> JointTargets:
+        """``speed_cap`` (rad/s) and a ``smoothing`` low-pass (time constant, s)
+        slow the references down, e.g. while walking."""
         desired = desired_posture(command, self._stance, self._driven)
-        positions = self._shaper.update(desired, state.time)
+        if smoothing is None:
+            self._smoothed = None
+        else:
+            if self._smoothed is None:
+                self._smoothed, self._smoothed_time = self._shaper.reference, state.time
+            dt = max(0.0, state.time - self._smoothed_time)
+            self._smoothed_time = state.time
+            alpha = 1.0 - math.exp(-dt / smoothing)
+            self._smoothed = self._smoothed + alpha * (desired - self._smoothed)
+            desired = self._smoothed
+        positions = self._shaper.update(desired, state.time, speed_cap)
         feedforward = (
             self._gravity.torques(state) if self._gravity is not None else np.zeros_like(positions)
         )
@@ -106,7 +138,12 @@ class PassiveController:
         self._zero = np.zeros(num_joints)
         self._gravity = gravity
 
-    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput:
+    def compute(
+        self,
+        state: RobotState,
+        command: TeleopCommand | None = None,
+        locomotion: LocomotionCommand | None = None,
+    ) -> ControlOutput:
         balance = assess_balance(state, self._control.balance, self._gravity)
         return ControlOutput(self._zero.copy(), balance, None)
 
@@ -125,7 +162,12 @@ class PostureController:
         self._upper = upper
         self._gravity = gravity
 
-    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput:
+    def compute(
+        self,
+        state: RobotState,
+        command: TeleopCommand | None = None,
+        locomotion: LocomotionCommand | None = None,
+    ) -> ControlOutput:
         balance = assess_balance(state, self._control.balance, self._gravity)
         targets = self._upper.targets(state, command)
         torques = self._pd.torques(targets, state.joint_positions, state.joint_velocities)
@@ -145,25 +187,79 @@ class BalanceController:
         upper: PostureReference,
         balance: StandingBalanceController,
         gravity: float,
+        *,
+        walking: WalkingController | None = None,
+        walking_pd: JointPDController | None = None,
     ) -> None:
         self._control = control
         self._pd = pd
         self._upper = upper
         self._balance = balance
         self._gravity = gravity
+        self._walking = walking
+        self._walking_pd = walking_pd or pd  # waist and arm gains while walking
 
-    def compute(self, state: RobotState, command: TeleopCommand | None = None) -> ControlOutput:
+    @property
+    def walking(self) -> WalkingController | None:
+        return self._walking
+
+    def compute(
+        self,
+        state: RobotState,
+        command: TeleopCommand | None = None,
+        locomotion: LocomotionCommand | None = None,
+    ) -> ControlOutput:
         assessment = assess_balance(state, self._control.balance, self._gravity)
-        cop = self._balance.command(state, assessment)
+        walking = self._walking
+        walk = walking.update(state, locomotion) if walking is not None else None
+        if walking is not None and walk is not None:
+            # Fast or rhythmic arm motion twists the robot about its stance
+            # foot: the upper body follows slower while walking.
+            upper = self._upper.targets(
+                state, command, walking.upper_speed_cap, walking.upper_smoothing
+            )
+            return self._walking_output(state, assessment, upper, walk)
         upper = self._upper.targets(state, command)
+        cop = self._balance.command(state, assessment)
         targets = JointTargets(
             upper.positions, upper.velocities, upper.feedforward + cop.ankle_torques
         )
         torques = self._pd.torques(targets, state.joint_positions, state.joint_velocities)
         return ControlOutput(torques, assessment, cop)
 
+    def _walking_output(
+        self,
+        state: RobotState,
+        assessment: BalanceAssessment,
+        upper: JointTargets,
+        walk: WalkingOutput,
+    ) -> ControlOutput:
+        """Legs from the walking controller, waist and arms from the posture reference.
+
+        The walking feedforward (gravity with the contact wrenches) covers every
+        joint, so it replaces the upper body's fixed-base gravity term.
+        """
+        legs = walk.leg_joints
+        positions, velocities = upper.positions.copy(), upper.velocities.copy()
+        positions[legs], velocities[legs] = walk.positions, walk.velocities
+        kp, kd = self._walking_pd.kp.copy(), self._walking_pd.kd.copy()
+        kp[legs], kd[legs] = walk.kp, walk.kd
+        targets = JointTargets(positions, velocities, walk.feedforward)
+        torques = self._pd.torques(targets, state.joint_positions, state.joint_velocities, kp, kd)
+        # Errors against the walking references: the standing ones (support
+        # centre) say nothing while the capture point moves from foot to foot.
+        walking = dataclasses.replace(
+            assessment,
+            status=BalanceStatus.WALKING,
+            dcm_error=assessment.dcm - walk.dcm_reference,
+            com_error=assessment.com[:2] - walk.com_reference,
+        )
+        return ControlOutput(torques, walking, None, walk)
+
     def reset(self) -> None:
         self._upper.reset()
+        if self._walking is not None:
+            self._walking.reset()
 
 
 def standing_posture(
@@ -215,8 +311,13 @@ def build_controller(
     keyframe: FloatArray,
     gravity: float,
     kinematics: KinematicModel | None = None,
+    locomotion: LocomotionConfig | None = None,
+    walking_kinematics: KinematicModel | None = None,
+    control_period: float | None = None,
 ) -> Controller:
-    """``kinematics`` (its own instance) enables gravity compensation if configured."""
+    """``kinematics`` (its own instance) enables gravity compensation if configured;
+    ``locomotion`` with ``walking_kinematics`` and ``control_period`` enables walking
+    in balance mode."""
     stance = Stance(
         standing_posture(control, robot, keyframe), crouched_posture(control, robot, keyframe)
     )
@@ -248,5 +349,25 @@ def build_controller(
             control.balance, (ankles[0], ankles[1]), robot.num_joints
         )
         pd = _pd(control.balance_gains, robot, "control.balance_gains")
-        return BalanceController(control, pd, upper, balance, gravity)
+        walking, walking_pd = None, None
+        if locomotion is not None and walking_kinematics is not None and control_period:
+            walking = WalkingController(
+                locomotion,
+                robot_config,
+                robot,
+                walking_kinematics,
+                stance.standing,
+                gravity=gravity,
+                control_period=control_period,
+            )
+            # Legs are set by the walking controller; the balance gains cover what
+            # the upper-body rules leave out.
+            walking_pd = _pd(
+                (*locomotion.upper_gains, *control.balance_gains),
+                robot,
+                "locomotion.upper_gains",
+            )
+        return BalanceController(
+            control, pd, upper, balance, gravity, walking=walking, walking_pd=walking_pd
+        )
     raise ValueError(f"unknown control mode {mode!r}")

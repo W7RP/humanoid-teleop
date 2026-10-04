@@ -1,4 +1,4 @@
-"""Debug markers drawn into the 3D scene: support polygon, COM, DCM and CoP.
+"""Debug markers drawn into the 3D scene: support polygon, COM, DCM, CoP, footsteps.
 
 Markers are visual-only geoms appended to the renderer's scene after it is
 built from the simulation, so they never take part in physics.
@@ -11,6 +11,7 @@ import numpy as np
 
 from humanoid_teleop.common.math import FloatArray
 from humanoid_teleop.control.balance import BalanceAssessment, CopCommand
+from humanoid_teleop.locomotion.footstep_planner import Foothold, rotation
 
 # RGBA colours, shared with the 2D balance view.
 COM_COLOR = (0.2, 0.85, 0.3, 1.0)
@@ -18,6 +19,9 @@ DCM_COLOR = (1.0, 0.55, 0.1, 1.0)
 COP_COLOR = (0.25, 0.55, 1.0, 1.0)
 SUPPORT_COLOR = (1.0, 1.0, 1.0, 0.9)
 POINT_COLOR = (1.0, 0.2, 0.6, 0.9)
+FOOTSTEP_COLOR = (1.0, 0.85, 0.1, 0.9)
+FOOTHOLD_COLOR = (0.7, 0.7, 0.7, 0.8)
+FOOT_OUTLINE = (0.2, 0.08)  # m, length x width of the drawn footprint
 POINT_RAY_LENGTH = 1.5  # m beyond the hand
 
 _MARKER_RADIUS = 0.015  # m
@@ -99,3 +103,24 @@ def add_balance_markers(
     _sphere(scene, balance.dcm, DCM_COLOR)
     if cop is not None:
         _sphere(scene, cop.applied, COP_COLOR)
+
+
+def add_footprint(scene: mujoco.MjvScene, foothold: Foothold, rgba: tuple[float, ...]) -> None:
+    """A foot-sized rectangle on the floor at a foothold, along its yaw."""
+    half = 0.5 * np.array(FOOT_OUTLINE)
+    corners = [
+        np.array([sx * half[0], sy * half[1]]) for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1))
+    ]
+    world = [foothold.position[:2] + rotation(foothold.yaw) @ c for c in corners]
+    for i in range(4):
+        _line(scene, world[i], world[(i + 1) % 4], rgba)
+
+
+def add_walking_markers(
+    scene: mujoco.MjvScene, feet: dict[str, Foothold], target: Foothold | None
+) -> None:
+    """Committed footholds in grey, the swing foot's target in yellow."""
+    for foothold in feet.values():
+        add_footprint(scene, foothold, FOOTHOLD_COLOR)
+    if target is not None:
+        add_footprint(scene, target, FOOTSTEP_COLOR)

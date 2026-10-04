@@ -84,10 +84,16 @@ class TargetShaper:
         self._velocity = np.zeros_like(self._initial)
         self._time = None
 
-    def update(self, desired: FloatArray, time: float) -> FloatArray:
+    def update(
+        self, desired: FloatArray, time: float, speed_cap: float | None = None
+    ) -> FloatArray:
+        """``speed_cap`` (rad/s) lowers every joint's limit for this update."""
         dt = 0.0 if self._time is None else max(0.0, time - self._time)
         self._time = time
-        limit = self._max_velocity * dt
+        max_velocity = (
+            self._max_velocity if speed_cap is None else np.minimum(self._max_velocity, speed_cap)
+        )
+        limit = max_velocity * dt
         step = np.clip(desired - self._reference, -limit, limit)
         self._reference = self._reference + step
         if dt > 0.0:

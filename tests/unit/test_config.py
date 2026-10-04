@@ -89,6 +89,10 @@ def test_integer_is_accepted_for_float(tmp_path: Path) -> None:
         ("simulation", "model_path", "/nonexistent/robot.xml"),
         ("viewer", "max_steps_per_frame", 0),
         ("third_person_camera", "distance", -1.0),
+        ("locomotion", "single_support", 0.0),
+        ("locomotion", "early_touchdown", 1.0),
+        ("locomotion", "min_step_width", 0.3),  # wider than step_width
+        ("locomotion", "upper_smoothing", 0.0),
     ],
 )
 def test_invalid_values_are_rejected(tmp_path: Path, section: str, key: str, value: object) -> None:

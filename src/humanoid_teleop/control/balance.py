@@ -46,6 +46,7 @@ class BalanceStatus(StrEnum):
     STABLE = "STABLE"  # DCM settled near its reference, COM nearly still
     RECOVERING = "RECOVERING"  # disturbed, but the DCM is inside the support polygon
     FALLING = "FALLING"  # DCM outside the polygon, or no foot on the ground
+    WALKING = "WALKING"  # the walking controller owns balance (a static polygon test doesn't apply)
     FALLEN = "FALLEN"  # set by the session from ground truth, never by the controller
 
 
@@ -175,7 +176,8 @@ class RecoveryTracker:
     """Times disturbances: from leaving STABLE until STABLE again.
 
     Nothing counts until the robot has been STABLE once, so settling after a
-    reset is not reported as a recovery.
+    reset is not reported as a recovery. Walking is not a disturbance, and the
+    settle after stopping starts over the same way.
     """
 
     def __init__(self) -> None:
@@ -193,7 +195,10 @@ class RecoveryTracker:
         self.last_recovery_time = None
 
     def update(self, time: float, status: BalanceStatus) -> None:
-        if status is BalanceStatus.STABLE:
+        if status is BalanceStatus.WALKING:
+            self._seen_stable = False
+            self._disturbed_since = None
+        elif status is BalanceStatus.STABLE:
             if self._disturbed_since is not None:
                 self.last_recovery_time = time - self._disturbed_since
                 self._disturbed_since = None

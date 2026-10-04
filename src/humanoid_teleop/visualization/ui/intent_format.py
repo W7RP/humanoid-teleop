@@ -69,7 +69,9 @@ def intent_rows(
         rows.append(
             (
                 "Locomotion",
-                "executing" if locomotion_available else "not yet available: robot holds stance",
+                "executing"
+                if locomotion_available
+                else "unavailable in this mode: robot holds stance",
                 NEUTRAL if locomotion_available else WARN,
             )
         )

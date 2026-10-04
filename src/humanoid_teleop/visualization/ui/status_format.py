@@ -18,6 +18,7 @@ _STATUS_COLOR = {
     BalanceStatus.RECOVERING: WARN,
     BalanceStatus.FALLING: BAD,
     BalanceStatus.FALLEN: BAD,
+    BalanceStatus.WALKING: GOOD,
 }
 
 
@@ -78,14 +79,24 @@ def status_rows(status: SessionStatus) -> list[Row]:
         )
     )
     margin = math.nan if balance is None else balance.stability_margin
+    # While walking the errors are against the gait's references, and the
+    # capture point leaving a single foot is how a step starts, not a fault.
+    walking = status.walking is not None
     rows += [
         Row("com_error", "COM error", _norm_mm(None if balance is None else balance.com_error)),
         Row("dcm_error", "DCM error", _norm_mm(None if balance is None else balance.dcm_error)),
-        Row("margin", "Stability margin", _mm(margin), BAD if margin < 0.0 else NEUTRAL),
+        Row(
+            "margin",
+            "Stability margin",
+            _mm(margin) + (" (stepping)" if walking else ""),
+            BAD if margin < 0.0 and not walking else NEUTRAL,
+        ),
     ]
     cop = status.cop
-    if cop is None:
-        rows.append(Row("cop", "CoP command", "none (mode has no CoP control)"))
+    if walking:
+        rows.append(Row("cop", "CoP command", "split over the feet"))
+    elif cop is None:
+        rows.append(Row("cop", "CoP command", "none (this mode)"))
     else:
         rows.append(
             Row(
@@ -97,7 +108,37 @@ def status_rows(status: SessionStatus) -> list[Row]:
         )
     recovery = status.last_recovery_time
     rows.append(Row("recovery", "Last recovery", "—" if recovery is None else f"{recovery:5.2f} s"))
-    return rows + teleop_rows(status)
+    return rows + walking_rows(status) + teleop_rows(status)
+
+
+def walking_rows(status: SessionStatus) -> list[Row]:
+    """The walking controller's phase, who drives it, and the executed command."""
+    walk = status.walking
+    source = status.drive_source
+    if walk is None:
+        phase = "standing" if source == "none" else f"starting ({source})"
+        return [
+            Row("walk_phase", "Walking", phase),
+            Row("walk_cmd", "Walk cmd", "—"),
+            Row("walk_steps", "Steps", "—"),
+        ]
+    cmd = walk.command
+    return [
+        Row("walk_phase", "Walking", f"{walk.phase.value} ({source})", GOOD),
+        # forward m/s, left m/s, yaw rad/s, after the envelope
+        Row(
+            "walk_cmd",
+            "Walk cmd",
+            f"{cmd.forward_velocity:+.2f} {cmd.lateral_velocity:+.2f} {cmd.yaw_rate:+.2f}"
+            + (" CLAMPED" if walk.clamped else ""),
+            WARN if walk.clamped else NEUTRAL,
+        ),
+        Row(
+            "walk_steps",
+            "Steps",
+            f"{walk.steps_taken}" + (f"  swing {walk.swing_side}" if walk.swing_side else ""),
+        ),
+    ]
 
 
 def _side_mm(values: dict[str, float]) -> str:

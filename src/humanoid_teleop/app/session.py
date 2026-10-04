@@ -20,7 +20,7 @@ from humanoid_teleop.app.control_loop import ControlLoop
 from humanoid_teleop.app.perception_pipeline import PerceptionResult
 from humanoid_teleop.app.realtime import RealTimeStepper
 from humanoid_teleop.app.teleop_input import SimClockTeleopInput, TeleopInput
-from humanoid_teleop.common.config import AppConfig, control_decimation
+from humanoid_teleop.common.config import AppConfig, EnvelopeConfig, control_decimation
 from humanoid_teleop.common.logging import fields
 from humanoid_teleop.common.math import tilt_angle, yaw_angle
 from humanoid_teleop.common.types import LocomotionCommand, RobotState
@@ -38,12 +38,17 @@ from humanoid_teleop.control.controller import (
 )
 from humanoid_teleop.control.targets import Stance, TeleopCommand
 from humanoid_teleop.kinematics.robot_model import KinematicModel
+from humanoid_teleop.locomotion.gait_controller import WalkingOutput
 from humanoid_teleop.motion.intent import Intent, IntentFrame
 from humanoid_teleop.retargeting.upper_body import TeleopResult, UpperBodyTeleop
 from humanoid_teleop.simulation.environment import build_world
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
 from humanoid_teleop.visualization.cameras import OffscreenRenderer, RgbImage, third_person_camera
-from humanoid_teleop.visualization.overlays import add_balance_markers, add_pointing_ray
+from humanoid_teleop.visualization.overlays import (
+    add_balance_markers,
+    add_pointing_ray,
+    add_walking_markers,
+)
 
 log = logging.getLogger(__name__)
 
@@ -77,8 +82,8 @@ class TeleopStatus:
     result: TeleopResult | None  # latest retargeting/IK result
     hand_errors: dict[str, float]  # goal vs actual robot hand (m), per driven arm
     intent: IntentFrame | None  # what the operator means (None before the first pose)
-    # Locomotion commands are produced but not executed until a walking
-    # controller exists; the robot holds its stance (graceful degradation).
+    # False when the controller cannot walk (fixed base, locomotion disabled):
+    # commands are still produced, the robot holds its stance.
     locomotion_available: bool
 
     @property
@@ -100,6 +105,8 @@ class SessionStatus:
     last_recovery_time: float | None
     torque_usage: float  # largest applied torque as a fraction of its joint's limit
     teleop: TeleopStatus | None
+    drive_source: str  # who commands the legs: "manual", "operator" or "none"
+    walking: WalkingOutput | None  # None while the robot stands
 
     @property
     def base_height(self) -> float:
@@ -135,6 +142,7 @@ class SimulationSession:
             KinematicModel(model, self._sim.robot), config.retargeting, self._posture
         )
         self._teleop_input: TeleopInput | None = None
+        self._manual_locomotion: LocomotionCommand | None = None
         self._teleop_enabled = True
         self._teleop_result: TeleopResult | None = None
         self._intent: IntentFrame | None = None
@@ -186,6 +194,28 @@ class SimulationSession:
     def speed(self, value: float) -> None:
         self._stepper.speed = value
 
+    def drive(self, command: LocomotionCommand | None) -> None:
+        """Manual walking command (keyboard, tests); overrides the operator's. None releases it."""
+        self._manual_locomotion = command
+        self._update_locomotion()
+
+    @property
+    def drive_envelope(self) -> EnvelopeConfig:
+        """The speeds a manual driver may ask for."""
+        return self._config.locomotion.envelope
+
+    @property
+    def locomotion_available(self) -> bool:
+        return self._config.locomotion.enabled and self.mode == "balance"
+
+    def _update_locomotion(self) -> None:
+        if self._manual_locomotion is not None:
+            self._loop.locomotion = self._manual_locomotion
+        elif self._teleop_enabled and self._loop.command is not None and self._intent is not None:
+            self._loop.locomotion = self._intent.command
+        else:
+            self._loop.locomotion = None
+
     def attach_teleop(self, teleop_input: TeleopInput) -> None:
         """Drive the upper body from an operator pose source."""
         self.detach_teleop()
@@ -228,6 +258,7 @@ class SimulationSession:
         self._teleop.reset()
         self._teleop_result = None
         self._intent = None
+        self._manual_locomotion = None
         self._last_primary = None
         self._last_pose_time = -math.inf
         if isinstance(self._teleop_input, SimClockTeleopInput):
@@ -291,6 +322,7 @@ class SimulationSession:
                 )
         if now - self._last_pose_time > self._config.retargeting.pose_timeout:
             self._loop.command = None
+        self._update_locomotion()
 
     def _note_intent(self, intent: IntentFrame) -> None:
         self._intent = intent
@@ -320,6 +352,9 @@ class SimulationSession:
         def decorate(scene: mujoco.MjvScene) -> None:
             if show_balance and output is not None:
                 add_balance_markers(scene, output.balance, output.cop)
+                if (walk := output.walking) is not None:
+                    target = walk.next_step.target if walk.next_step is not None else None
+                    add_walking_markers(scene, walk.feet, target)
             for shoulder, hand in rays:
                 add_pointing_ray(scene, shoulder, hand)
 
@@ -359,7 +394,14 @@ class SimulationSession:
             last_recovery_time=self._recovery.last_recovery_time,
             torque_usage=float(np.max(np.abs(state.joint_torques) / self._sim.robot.torque_limits)),
             teleop=self._teleop_status(state.joint_positions),
+            drive_source=self._drive_source(),
+            walking=output.walking if output else None,
         )
+
+    def _drive_source(self) -> str:
+        if self._loop.locomotion is None:
+            return "none"
+        return "manual" if self._manual_locomotion is not None else "operator"
 
     def _teleop_status(self, joint_positions: np.ndarray) -> TeleopStatus | None:
         if self._teleop_input is None:
@@ -378,7 +420,7 @@ class SimulationSession:
                 else {}
             ),
             intent=self._intent,
-            locomotion_available=False,
+            locomotion_available=self.locomotion_available,
         )
 
     def _controller(self, mode: str) -> Controller:
@@ -392,6 +434,9 @@ class SimulationSession:
                 keyframe=self._sim.keyframe_joint_positions,
                 gravity=self._gravity,
                 kinematics=KinematicModel(self._model, self._sim.robot),
+                locomotion=self._config.locomotion,
+                walking_kinematics=KinematicModel(self._model, self._sim.robot),
+                control_period=1.0 / self._config.control.rate_hz,
             )
         return self._controllers[mode]
 

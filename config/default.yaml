@@ -89,13 +89,102 @@ gait:
   run_enter_cadence: 2.6    # steps/s
   run_exit_cadence: 2.3
   backward_lean_deg: 10.0   # leaning back this far while stepping walks backward
-  # Cadence -> forward speed, piecewise linear (and flat beyond the ends).
+  # Cadence -> the robot's forward speed, piecewise linear (and flat beyond
+  # the ends). In the robot's range, not the operator's: a brisk human walk
+  # (2 steps/s) is 0.1 m/s here; running in place (3 steps/s) about 0.24.
+  # The top of the table is beyond locomotion.envelope and is clamped.
   speed_cadences: [1.0, 2.0, 2.6, 3.5]  # steps/s
-  speed_values:   [0.2, 0.5, 0.9, 1.5]  # m/s
+  speed_values:   [0.05, 0.1, 0.2, 0.3]  # m/s
+
+locomotion:
+  # Walking: footsteps from a body path, a capture-point (DCM) plan over them,
+  # leg IK to joint targets, and contact wrenches that realize the commanded
+  # centre of pressure. Every value below was tuned against a batch of
+  # commands run for 30 s each (docs/locomotion.md has the trail).
+  enabled: true
+  walk_height: 0.72         # pelvis height while walking (standing is 0.777)
+  step_width: 0.238         # m between the ankles, as when standing
+  single_support: 0.4       # s
+  # 0.3 s gave a more stable weight shift at low speed but too long a stride
+  # at 0.3 m/s; 0.4 + 0.2 walked more of the test set.
+  double_support: 0.2
+  swing_height: 0.07        # m foot lift
+  swing_sink: 0.01          # swing aims this far below the floor so it lands
+  early_touchdown: 0.6      # a contact after this fraction of the swing is a landing
+  late_touchdown: 0.1       # s the swing may run over while still looking for the floor
+  # CoP feedback on the capture point (1/s). The feet are 5-6 cm wide, so
+  # the CoP has little room: stepping does most of the balancing, and 2.0
+  # with placement gain 0.7 survived a 26-case battery (turns with arm
+  # swing included) that 3.0 / 0.5 failed 7 of.
+  dcm_gain: 2.0
+  # Footholds move by this times the predicted capture-point error at
+  # touchdown. 1.0 (the theory for a CoP held at the foot centre) over-
+  # corrected and drifted 0.36 m backward stepping in place.
+  foot_placement_gain: 0.7
+  max_adjustment: 0.15      # m
+  min_step_width: 0.16      # m: never step closer to the stance foot than this
+  adjustment_freeze: 0.85   # stop adjusting the foothold this far into the swing
+  # The CoP reference sits this far ahead of the ankle: where the standing
+  # robot's COM rests, not the geometric foot centre (4.2 cm), which the
+  # robot never held and turned into backward steps.
+  cop_forward_offset: 0.02
+  # Commanded CoPs stay this far inside each foot. At 1 cm the foot rolled
+  # onto one corner and pivoted in yaw; 1.5 cm kept it flat.
+  cop_margin: 0.015
+  sole_depth: 0.035         # m from the ankle joint down to the sole
+  com_offset_time_constant: 0.05  # the pelvis-to-COM offset follows the measurement
+  torso_pitch_gain: 0.5     # stance hip pitch correction per radian of torso pitch
+  # Per-step limit on how much the step velocity may change (forward,
+  # lateral m/s; yaw rad/s): the first step is never a full stride.
+  step_velocity_change: [0.1, 0.1, 0.15]
+  start_threshold: 0.02     # command magnitude that starts walking
+  lower_time: 1.0           # s to lower the pelvis to walk_height before stepping
+  settle_time: 0.5          # s in double support after the last step
+  raise_time: 1.0           # s to rise back to the standing posture
+  stop_tolerance: 0.03      # m: feet this close to side by side need no closing step
+  # Leg gains while walking. Hip yaw is soft: at 400 its torque twisted the
+  # stance foot on the ground (more than the 4-point sole can hold in yaw).
+  leg_gains:
+    - {match: hip_yaw, kp: 150.0, kd: 4.0}
+    - {match: hip, kp: 400.0, kd: 8.0}
+    - {match: knee, kp: 400.0, kd: 8.0}
+    - {match: ankle, kp: 300.0, kd: 10.0}  # swing foot: held flat
+  # Waist and arms while walking (legs above). The standing gains let the
+  # stepping shake the torso by 0.25 rad and swing an arm into it.
+  upper_gains:
+    - {match: waist, kp: 400.0, kd: 10.0}
+    - {match: wrist, kp: 10.0, kd: 0.5}
+    - {match: "", kp: 80.0, kd: 3.0}      # shoulders, elbows
+  # An operator running in place pumps the arms at ~6 rad/s; the reaction
+  # spun the stance foot on the floor. Capped while walking.
+  upper_speed_cap: 2.0      # rad/s
+  # The operator's rhythmic arm swing is not in step with the robot's legs;
+  # at some phase offsets it tipped the robot while turning. A low-pass keeps
+  # deliberate arm motion and takes most of the swing out.
+  upper_smoothing: 0.5      # s
+  stance_ankle_kp: 10.0     # stance ankles are soft: their torque comes from the wrench
+  stance_ankle_kd: 1.0
+  ik_iterations: 30
+  ik_damping: 0.01
+  # Commands are clamped to what the controller walks reliably (30 s runs).
+  envelope:
+    # 0.3 m/s held 60 s with walking, running and raised teleoperated arms
+    # (experiments/walking_envelope.py --no-envelope); 0.25 leaves a margin.
+    forward_max: 0.25
+    backward_max: 0.15
+    lateral_max: 0.1
+    yaw_rate_max: 0.3
+    turning_threshold: 0.05
+    # Turning while walking fast, sideways or backward fell; slow forward
+    # walking while turning held.
+    turning_forward_max: 0.1
 
 scene:
   floor_size: 20.0          # half-extent of the visible floor plane (m)
-  floor_friction: 1.0       # sliding friction coefficient of the floor
+  # Sliding friction of every foot contact (the floor outranks the model's
+  # own 0.6 on the feet). Rubber on a hard floor: ~0.8-1.0. At 0.6 the feet
+  # spun on the floor under the arm swing of an operator running in place.
+  floor_friction: 1.0
 
 viewer:
   width: 1280

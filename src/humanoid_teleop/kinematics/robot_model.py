@@ -90,6 +90,22 @@ class KinematicModel:
                 corners.append(self._to_frame(data.geom_xpos[geom] + rotation @ local, frame))
         return np.array(corners).reshape(-1, 3)
 
+    def generalized_gravity(self) -> FloatArray:
+        """Gravity in generalized coordinates (nv: 6 floating-base rows, then joints)."""
+        mujoco.mj_rne(self._model, self._data, 0, self._bias)
+        return self._bias.copy()
+
+    def body_jacobian(self, body: int) -> FloatArray:
+        """(6, nv) Jacobian of ``body``'s origin: linear rows, then angular, world axes."""
+        jacp = np.zeros((3, self._model.nv))
+        jacr = np.zeros((3, self._model.nv))
+        mujoco.mj_jacBody(self._model, self._data, jacp, jacr, body)
+        return np.vstack([jacp, jacr])
+
+    def joint_rows(self, generalized: FloatArray) -> FloatArray:
+        """The entries of a generalized (nv) vector that belong to the actuated joints."""
+        return np.asarray(generalized[self._robot.dof_indices])
+
     def gravity_torques(self) -> FloatArray:
         """Joint torques that hold the current configuration still against gravity.
 

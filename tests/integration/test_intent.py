@@ -6,7 +6,6 @@ import math
 from collections.abc import Iterator
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
@@ -60,20 +59,28 @@ def test_crouch_lowers_the_robot_and_it_rises_again(scenario_session: Simulation
     assert session.status().base_height == pytest.approx(standing, abs=0.01)
 
 
-def test_locomotion_intent_is_reported_but_the_robot_holds_its_stance(
+def test_walking_in_place_walks_the_robot_and_stopping_stands_it(
     scenario_session: SimulationSession,
 ) -> None:
+    """The whole scenario: walk, run, turn, strafe and stop, without a fall."""
     session = scenario_session
-    _advance_to(session, 29.0)  # walking in place
+    _advance_to(session, 29.0)  # walking in place since 24 s
     status = session.status()
     teleop = status.teleop
     assert teleop is not None and teleop.intent is not None
-    assert Intent.WALK in teleop.intent.active
-    assert teleop.locomotion.forward_velocity > 0.3
-    assert not teleop.locomotion_available
-    # Graceful degradation: no walking controller yet, so the robot stays put.
-    assert np.linalg.norm(status.state.base_position[:2]) < 0.05
-    assert status.balance_status is BalanceStatus.STABLE
+    assert Intent.WALK in teleop.intent.active and teleop.locomotion_available
+    assert status.walking is not None and status.walking.steps_taken >= 4
+    assert status.balance_status is BalanceStatus.WALKING
+    assert status.drive_source == "operator"
+    start = status.state.base_position.copy()
+    _advance_to(session, 31.0)
+    walked = session.status().state.base_position - start
+    assert walked[0] > 0.1  # forward, at about the commanded 0.1 m/s
+    while session.simulation.time < 57.0:
+        _advance_to(session, session.simulation.time + 1.0)
+        assert not session.status().fallen
+    final = session.status()  # 5 s after STOP
+    assert final.walking is None and final.balance_status is BalanceStatus.STABLE
 
 
 def test_pointing_draws_a_ray_from_the_pointing_arm(scenario_session: SimulationSession) -> None:

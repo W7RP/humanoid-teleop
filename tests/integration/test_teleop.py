@@ -82,7 +82,9 @@ def _run(session: SimulationSession, seconds: float) -> dict[str, list[float]]:
         ("look", 15.0),
         ("lean", 15.0),
         ("squat", 30.0),
-        ("walk", 50.0),
+        # While the robot walks its arms follow through a 0.5 s low-pass that
+        # leaves out the operator's arm swing on purpose (locomotion.upper_smoothing).
+        ("walk", 150.0),
     ],
 )
 def test_robot_follows_the_operator_without_falling_or_self_contact(
@@ -95,7 +97,11 @@ def test_robot_follows_the_operator_without_falling_or_self_contact(
     assert status.teleop is not None and status.teleop.active
     for side, values in errors.items():
         assert 1000 * float(np.median(values)) < median_mm, side
-    assert status.balance_status in (BalanceStatus.STABLE, BalanceStatus.RECOVERING)
+    walking = motion == "walk"  # walking in place walks the robot
+    expected = (
+        {BalanceStatus.WALKING} if walking else {BalanceStatus.STABLE, BalanceStatus.RECOVERING}
+    )
+    assert status.balance_status in expected
 
 
 def test_wave_raises_the_robots_right_arm(config: AppConfig, make_session: SessionFactory) -> None:

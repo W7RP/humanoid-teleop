@@ -263,6 +263,54 @@ class GaitConfig:
 
 
 @dataclass(frozen=True)
+class EnvelopeConfig:
+    forward_max: float  # m/s
+    backward_max: float
+    lateral_max: float
+    yaw_rate_max: float  # rad/s
+    turning_threshold: float  # rad/s: above it, the turning limits apply
+    turning_forward_max: float  # m/s while turning (no backward or sideways)
+
+
+@dataclass(frozen=True)
+class LocomotionConfig:
+    enabled: bool
+    walk_height: float
+    step_width: float
+    single_support: float
+    double_support: float
+    swing_height: float
+    swing_sink: float
+    early_touchdown: float
+    late_touchdown: float
+    dcm_gain: float
+    foot_placement_gain: float
+    max_adjustment: float
+    min_step_width: float
+    adjustment_freeze: float
+    cop_forward_offset: float
+    cop_margin: float
+    sole_depth: float
+    com_offset_time_constant: float
+    torso_pitch_gain: float
+    step_velocity_change: tuple[float, float, float]
+    start_threshold: float
+    lower_time: float
+    settle_time: float
+    raise_time: float
+    stop_tolerance: float
+    leg_gains: tuple[JointGainRule, ...]
+    upper_gains: tuple[JointGainRule, ...]  # waist and arms while walking (first match wins)
+    upper_speed_cap: float  # rad/s: waist and arm targets move no faster while walking
+    upper_smoothing: float  # s: low-pass time constant on waist and arm targets while walking
+    stance_ankle_kp: float
+    stance_ankle_kd: float
+    ik_iterations: int
+    ik_damping: float
+    envelope: EnvelopeConfig
+
+
+@dataclass(frozen=True)
 class SceneConfig:
     floor_size: float
     floor_friction: float
@@ -305,6 +353,7 @@ class AppConfig:
     retargeting: RetargetingConfig
     intent: IntentConfig
     gait: GaitConfig
+    locomotion: LocomotionConfig
     scene: SceneConfig
     viewer: ViewerConfig
     third_person_camera: ThirdPersonCameraConfig
@@ -357,8 +406,44 @@ def _validate(config: AppConfig) -> None:
     _validate_perception(config)
     _validate_retargeting(config.retargeting)
     _validate_intent(config.intent, config.gait)
+    _validate_locomotion(config.locomotion)
     if config.control.crouch_max_velocity <= 0.0:
         raise ConfigError("control.crouch_max_velocity must be positive")
+
+
+def _validate_locomotion(loco: LocomotionConfig) -> None:
+    positive = (
+        "walk_height",
+        "step_width",
+        "single_support",
+        "double_support",
+        "swing_height",
+        "dcm_gain",
+        "max_adjustment",
+        "min_step_width",
+        "cop_margin",
+        "sole_depth",
+        "com_offset_time_constant",
+        "lower_time",
+        "settle_time",
+        "raise_time",
+        "ik_damping",
+        "upper_speed_cap",
+        "upper_smoothing",
+    )
+    for name in positive:
+        if getattr(loco, name) <= 0.0:
+            raise ConfigError(f"locomotion.{name} must be positive")
+    if not 0.0 < loco.early_touchdown < 1.0 or not 0.0 < loco.adjustment_freeze <= 1.0:
+        raise ConfigError("locomotion.early_touchdown and adjustment_freeze must be in (0, 1)")
+    if loco.min_step_width >= loco.step_width:
+        raise ConfigError("locomotion.min_step_width must be below step_width")
+    for rule in (*loco.leg_gains, *loco.upper_gains):
+        if rule.kp < 0.0 or rule.kd < 0.0:
+            raise ConfigError(f"locomotion gains for {rule.match!r} must be non-negative")
+    e = loco.envelope
+    if min(e.forward_max, e.backward_max, e.lateral_max, e.yaw_rate_max) < 0.0:
+        raise ConfigError("locomotion.envelope limits must be non-negative")
 
 
 def _validate_intent(intent: IntentConfig, gait: GaitConfig) -> None:
