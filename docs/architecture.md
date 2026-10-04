@@ -31,7 +31,7 @@ Planned package layout (packages are created when their milestone starts):
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestones 1–6)
+## What exists (Milestones 1–7)
 
 ```text
 __main__.py (CLI)            experiments/push_recovery.py
@@ -45,13 +45,13 @@ app/application.py ──► app/session.py ──► app/control_loop.py ──
    │                      │                                                 ├──► footstep_planner.py, trajectory_generator.py
    │                      │                                                 ├──► leg_kinematics.py ──► retargeting/ik.py
    │                      │                                                 └──► wrench.py ──► kinematics/robot_model.py
-   │                      │        visualization/overlays.py
+   │                      │        visualization/overlays.py (head camera: environment.py, views.md)
    │                      ▼
    │               simulation/mujoco_sim.py ──► simulation/actuators.py (motor model)
    │                      │                ──► simulation/robot.py
    │                      └──► simulation/environment.py
    ▼
-visualization/ui/main_window.py ──► ui/balance_view.py, ui/status_format.py
+visualization/ui/main_window.py ──► ui/views.py, ui/balance_view.py, ui/status_format.py, ui/drive_keys.py
 
 common/{config, types, joint_rules, errors, logging, math, paths}   ◄── used by all of the above
 ```
@@ -130,7 +130,8 @@ Qt timer (60 Hz) ─► MainWindow._on_tick(wall_dt)
                             (with teleop: before each control period, poll the pose source;
                              a new skeleton -> retarget + IK -> TeleopCommand, intent -> LocomotionCommand;
                              a held drive key replaces the LocomotionCommand)
-                      └─► render third-person view + balance markers ─► QImage
+                      └─► render the views on screen (view mode): third person + markers,
+                          head camera (POV panel at its own 30 Hz) ─► QImage
                       └─► SessionStatus ─► status panel, top-view support polygon
 ```
 

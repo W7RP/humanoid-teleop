@@ -60,6 +60,9 @@ teleports the robot into a pose.
   foothold by the predicted capture-point error, and drives the legs with IK
   plus contact-consistent torques. The operator's gait or the keyboard
   drives it. See [docs/locomotion.md](docs/locomotion.md).
+- **Views:** a third-person observer camera, and a camera in the robot's
+  head that shows what it sees, side by side with the operator's video in
+  split view. See [docs/views.md](docs/views.md).
 - **Front end:** PySide6. The window draws frames and forwards clicks and
   contains no robotics logic.
 - **Engineering:** typed YAML config with no defaults hidden in code, strict
@@ -79,10 +82,37 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | 4 | Upper-body teleoperation (retargeting + IK) | **done** |
 | 5 | Intent layer: look, point, reach, crouch, turn, walk, run | **done** |
 | 6 | Locomotion: gait detection, footsteps, walking controller | **done** |
-| 7 | Robot first-person and split views | next |
-| 8 | Simulated sensors and state estimation | |
+| 7 | Robot first-person and split views | **done** |
+| 8 | Simulated sensors and state estimation | next |
 | 9 | Deterministic recording and replay | |
 | 10 | Robustness experiments: latency, noise, dropouts | |
+
+## What Milestone 7 showed
+
+![Split view: the operator reaches, and the robot's head camera sees its own hand reach toward the table](docs/images/views_split.png)
+
+The robot can see. A camera in its head shows the world from 1.23 m up,
+next to the operator's video. When the operator reaches, the robot's own hand
+comes into its view. When they look left, the robot's view turns left: the
+G1 has no neck, so the camera rides on the torso, which the waist turns. The
+window switches between the observer view, the robot's view and the split
+layout with one key.
+
+An empty floor makes for a dull first-person view, so the world gained a
+table, a crate, a bin, a post and a ball, all solid. They sit off to the
+sides; walk into one and it's a real collision.
+
+The surprise was the cost of drawing a few markers:
+
+- **A dozen debug markers cost more than a second camera.** The support
+  polygon and footprints were drawn as translucent capsules, and under
+  WSL's graphics translation each one costs a full draw call, about 3 ms.
+  They took the third-person frame from 17 to 31 ms. As plain GL lines they
+  cost nothing measurable, and the sandbox went from 0.85× to real time
+  while walking. Split view, with two renders per frame, went from 0.65× to
+  0.88×.
+- **Rendering the robot's view every UI tick was wasted.** A camera has its
+  own frame rate; the POV panel now redraws at 30 Hz.
 
 ## What Milestone 6 showed
 
@@ -315,7 +345,10 @@ notes (including WSL and ROS environment quirks) are in
 - The 29-DOF G1 has rigid hands, and its feet touch the ground through eight
   contact points.
 - The pure-Python control loop runs at about 3× real time headless when
-  standing and 2.4× when walking.
+  standing and 2.4× when walking. In split view the sandbox draws two views
+  per frame and walks at about 0.88× real time on WSLg.
+- The head camera is colour only, with no noise or depth, and turns only
+  with the waist (no neck).
 
 More detail is in [docs/control.md](docs/control.md),
 [docs/locomotion.md](docs/locomotion.md) and

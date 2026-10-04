@@ -31,7 +31,7 @@ All commands take `--config path/to/config.yaml` (default
 | `uv run python -m humanoid_teleop.experiments.intent_accuracy` | Intent recognition accuracy on a labelled scripted operator, at several noise levels (a few seconds) |
 | `uv run python -m humanoid_teleop.experiments.teleop_tracking` | Hand-tracking accuracy of upper-body teleoperation per synthetic motion (about 20 s) |
 | `uv run python -m humanoid_teleop.experiments.walking_envelope [--no-envelope]` | Walking survival and velocity tracking for 19 commands and synthetic operators, 60 s each, in parallel (about 1 min on 16+ cores) |
-| `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png` | Simulates to the given time and saves the third-person view |
+| `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png [--view first]` | Simulates to the given time and saves the third-person view, or with `--view first` the robot's head camera |
 | `uv run python -m humanoid_teleop info` | Prints the robot's joints, ranges and torque limits |
 | `uv run python -m humanoid_teleop.experiments.push_recovery` | Push-recovery experiment (about 1 min). Add `--output outputs/push.csv` to save the table |
 | `uv run python -m humanoid_teleop fetch-models` | Download the MediaPipe pose model (9 MB) and verify its checksum. Needed once, for anything that uses a camera or video |
@@ -42,6 +42,10 @@ All commands take `--config path/to/config.yaml` (default
 The robot starts in the standing posture under the controller named by
 `control.mode` (default `balance`). In the sandbox:
 
+- **View** (or the V key) switches between 3rd person, 1st person (the
+  robot's head camera) and Split: third person above, the operator video and
+  the robot's POV below. `viewer.view` sets the starting mode. The POV shows
+  no markers: it is what the camera sees.
 - **Controller** switches live between `passive` (zero torque: it falls),
   `posture` (stiff joint PD) and `balance` (capture-point balance).
 - **Push** applies a 100 ms horizontal force to the torso in the chosen

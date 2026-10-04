@@ -58,9 +58,16 @@ when it is loaded:
    the value in Menagerie's MJX G1, which cuts that to 0.08 rad. 0.004 s
    (2 × timestep, MuJoCo's stability floor) brought overshoot under 0.02 rad,
    but made the resting robot creep and chatter on the floor.
-4. **World.** A flat floor plane (configurable friction), skybox, lighting,
-   and the configured timestep and gravity. The offscreen framebuffer is sized
-   to the configured viewport.
+4. **World.** A flat floor plane, skybox, lighting, and the configured
+   timestep and gravity. The floor outranks the robot's geoms in contact
+   priority, so `scene.floor_friction` governs the feet (the model's own foot
+   friction, 0.6, used to win). Static props (`scene.props`) give the head
+   camera something to see. The offscreen framebuffer is sized to the largest
+   configured view.
+5. **Head camera.** A camera named `head_camera` on `torso_link`, at the
+   face (8.5 cm ahead of the torso origin, 40 cm up), pitched 25° down with a
+   60° vertical field of view. The real G1 has a depth camera there. See
+   [views.md](views.md).
 
 ## Limitations
 
@@ -85,8 +92,8 @@ they bound how realistic the results can be:
 - **Point-contact feet.** Each foot touches the ground through four small
   spheres, so the support polygon is that rectangle. Ground reaction force is
   well defined, but there is no compliant sole.
-- **No head camera yet.** The head is part of the torso mesh. A
-  first-person camera mount is added in Milestone 7.
+- **No neck.** The head is part of the torso mesh, so the head camera turns
+  only with the waist (yaw ±60° as configured, pitch and roll ±0.52 rad).
 - **IMU noise attributes are not used.** The upstream XML declares gyro and
   accelerometer sensors with `noise` values, but MuJoCo does not apply them.
   The sensor layer (Milestone 8) adds noise explicitly.
