@@ -81,7 +81,7 @@ must alternate, so pumping one knee or shifting weight doesn't count.
 | phase | time since the last step × cadence (0..1); swing leg = the one that last lifted |
 | intensity | mean peak hip-flexion difference of recent steps |
 | direction | backward while the torso leans back more than 10° |
-| speed | cadence → m/s, piecewise linear: 1.0 → 0.2, 2.0 → 0.5, 2.6 → 0.9, 3.5 → 1.5 |
+| speed | cadence → the robot's m/s, piecewise linear: 1.0 → 0.05, 2.0 → 0.1, 2.6 → 0.2, 3.5 → 0.3 (clamped to the walking envelope, 0.25) |
 
 The command is acceleration-limited (1 m/s², 2 rad/s²), so a detection edge
 or a cadence update never becomes a velocity step for the legs.
@@ -100,10 +100,12 @@ no hips or knees, and the intent panel says "legs not visible: no gait".
   from 0.777 to 0.613 m and stays STABLE. A bend of 0.9 rad fell over, because
   the ankle pitch limit (−0.87 rad) stops the foot staying flat, so 0.7 is the
   configured maximum.
-- **WALK, RUN, TURN, STRAFE** produce a `LocomotionCommand`. No walking
-  controller exists yet (Milestone 6), so the robot holds its stance and the
-  UI says so. This is the graceful degradation the design asks for: the whole
-  teleoperation stack works without locomotion.
+- **WALK, RUN, TURN, STRAFE** produce a `LocomotionCommand`, which the
+  walking controller executes (Milestone 6, [locomotion.md](locomotion.md)).
+  Speeds are in the robot's range, not the operator's: a brisk human walk of
+  2 steps/s walks the G1 at 0.1 m/s. In posture mode, or with locomotion
+  disabled, the robot holds its stance and the UI says so; the rest of
+  teleoperation works without locomotion.
 - **POINT** draws a ray from the robot's hand along its own arm, in the
   third-person view.
 

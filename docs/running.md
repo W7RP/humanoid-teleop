@@ -30,6 +30,7 @@ All commands take `--config path/to/config.yaml` (default
 | `uv run python -m humanoid_teleop headless --duration 10 [--teleop SOURCE]` | No graphics: runs as fast as possible and logs height, tilt, ground force, balance status, stability margin and, with teleop, the hand errors. The pose source is stepped in simulated time, so runs are reproducible |
 | `uv run python -m humanoid_teleop.experiments.intent_accuracy` | Intent recognition accuracy on a labelled scripted operator, at several noise levels (a few seconds) |
 | `uv run python -m humanoid_teleop.experiments.teleop_tracking` | Hand-tracking accuracy of upper-body teleoperation per synthetic motion (about 20 s) |
+| `uv run python -m humanoid_teleop.experiments.walking_envelope [--no-envelope]` | Walking survival and velocity tracking for 19 commands and synthetic operators, 60 s each, in parallel (about 1 min on 16+ cores) |
 | `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png` | Simulates to the given time and saves the third-person view |
 | `uv run python -m humanoid_teleop info` | Prints the robot's joints, ranges and torque limits |
 | `uv run python -m humanoid_teleop.experiments.push_recovery` | Push-recovery experiment (about 1 min). Add `--output outputs/push.csv` to save the table |
@@ -57,10 +58,20 @@ The robot starts in the standing posture under the controller named by
   shows the active intents, gait (cadence, phase, swing leg), the locomotion
   command, what each arm is doing, crouch depth and calibration. Try
   `--teleop synthetic:scenario`, a 58 s scripted operator who does every
-  intent in turn. Crouching lowers the robot; walking, turning and strafing
-  produce commands but the robot holds its stance until locomotion exists.
+  intent in turn. Crouching lowers the robot; walking in place walks it,
+  turning the shoulders turns it, stepping aside sidesteps, and both hands
+  up stops it.
+- **Drive keys:** click the robot view, then hold W/S (forward/back), A/D
+  (sideways) or Q/E (turn). A held key overrides the operator; releasing all
+  keys stops the robot, or hands it back to the operator. The status panel
+  shows the walking phase, who is driving, the executed command (orange
+  when clamped to the envelope) and the step count. Walking needs the
+  `balance` controller. The 3D view draws the committed footholds in grey
+  and the swing foot's target in yellow.
 - **Balance** reads STABLE, RECOVERING, FALLING (the capture point has left the
-  support polygon, so the robot can't recover without stepping) or FALLEN.
+  support polygon, so the robot can't recover without stepping), FALLEN, or
+  WALKING. While walking, the COM and DCM errors are against the gait's
+  references, and a negative stability margin in single support is normal.
 
 ## Checks
 

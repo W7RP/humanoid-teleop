@@ -31,7 +31,7 @@ Planned package layout (packages are created when their milestone starts):
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestones 1–5)
+## What exists (Milestones 1–6)
 
 ```text
 __main__.py (CLI)            experiments/push_recovery.py
@@ -40,7 +40,11 @@ __main__.py (CLI)            experiments/push_recovery.py
 app/application.py ──► app/session.py ──► app/control_loop.py ──► control/controller.py
    │                      │   │   │                                   │
    │                      │   │   └──► app/realtime.py                ├──► control/balance.py ──► control/support.py
-   │                      │   └──► visualization/cameras.py           └──► control/joint_controller.py
+   │                      │   └──► visualization/cameras.py           ├──► control/joint_controller.py
+   │                      │                                           └──► locomotion/gait_controller.py
+   │                      │                                                 ├──► footstep_planner.py, trajectory_generator.py
+   │                      │                                                 ├──► leg_kinematics.py ──► retargeting/ik.py
+   │                      │                                                 └──► wrench.py ──► kinematics/robot_model.py
    │                      │        visualization/overlays.py
    │                      ▼
    │               simulation/mujoco_sim.py ──► simulation/actuators.py (motor model)
@@ -81,18 +85,22 @@ visualization/ui/pose_window.py ──► ui/skeleton_view.py, ui/pose_format.py
   sees the project's own `PoseFrame`.
 - `motion` depends on `common` and `perception.pose_types`. Intent
   recognition lives here and runs inside the perception pipeline; its output,
-  the `LocomotionCommand`, is a `common` type, so the future locomotion
-  controller can take it without importing the motion layer.
+  the `LocomotionCommand`, is a `common` type, so the walking controller
+  takes it without importing the motion layer.
 - `control` depends on `common` and `kinematics`. Controllers take a
-  `RobotState` (and optionally an `UpperBodyCommand`) and return torques. They
-  never touch the simulation, so in Milestone 8 the state can come from an
-  estimator instead without changing them.
+  `RobotState` (and optionally a `TeleopCommand` and a `LocomotionCommand`)
+  and return torques. They never touch the simulation, so in Milestone 8 the
+  state can come from an estimator instead without changing them.
 - `kinematics` uses MuJoCo the way real robot software uses Pinocchio or RBDL:
   as a library over the robot description, with its own `MjData`. Each user
   (IK, gravity compensation) gets its own instance, so they never share mutable
   state with each other or with the simulation.
 - `retargeting` depends on `common`, `kinematics` and `motion`, and produces
   joint targets. It knows nothing about balance or the simulation.
+- `locomotion` depends on `common`, `kinematics` and the IK solver in
+  `retargeting`. It turns a `LocomotionCommand` and a `RobotState` into leg
+  targets, gains and feedforward torques. `control` owns it (the balance
+  controller hands the legs to it while walking), never the reverse.
 - `visualization.cameras` and `visualization.overlays` read `MjData` and the
   balance assessment, but never write physics state.
 - `visualization.ui` holds no robotics logic. Each timer tick it tells the
@@ -115,20 +123,22 @@ Qt timer (60 Hz) ─► MainWindow._on_tick(wall_dt)
                             └─ ControlLoop.run(n): repeat n times
                                   every control period (500 Hz = every step):
                                       state = sim.state()
-                                      output = controller.compute(state)  ─► torques, balance assessment
+                                      output = controller.compute(state, teleop, locomotion)  ─► torques, balance, walking
                                       sim.set_joint_torques(output.torques)
                                       session monitor: fall / status transitions, recovery timing
                                   sim.step():  motor torque-speed limit, external pushes, mj_step (2 ms)
                             (with teleop: before each control period, poll the pose source;
-                             a new skeleton -> retarget + IK -> UpperBodyCommand for the controller)
+                             a new skeleton -> retarget + IK -> TeleopCommand, intent -> LocomotionCommand;
+                             a held drive key replaces the LocomotionCommand)
                       └─► render third-person view + balance markers ─► QImage
                       └─► SessionStatus ─► status panel, top-view support polygon
 ```
 
 Commands such as `headless` and the experiments call `advance(n)` directly,
 so they run as fast as the CPU allows: about 30× real time with the passive
-controller and 3× with the balance controller, whose pure-Python geometry
-dominates the cost.
+controller, 3× with the balance controller, whose pure-Python geometry
+dominates the cost, and 2.4× while walking, where leg IK is the largest
+share.
 
 ## Design decisions
 
@@ -185,10 +195,16 @@ there; this hung the test suite once. Sessions close their pose source,
 runners close their pipelines, and tests close what they open.
 
 **Graceful degradation.** Intents that need a missing capability are still
-recognized and shown; the robot falls back to what it can do. Locomotion
-commands are produced, but until a walking controller exists the robot holds
-its stance and the UI says so. Gait needs the legs in view, and at a desk the
-intent panel says it can't see them instead of guessing.
+recognized and shown; the robot falls back to what it can do. In a mode that
+can't walk (posture), or with `locomotion.enabled: false`, locomotion
+commands are shown but the robot holds its stance and the UI says so.
+Teleoperation of the arms never depends on walking. Gait needs the legs in
+view, and at a desk the intent panel says it can't see them instead of
+guessing.
+
+**One source drives the legs.** A held drive key (or `session.drive()`)
+overrides the operator's gait. Releasing it hands control back. The status
+panel says who is driving, so a surprising step always has a visible cause.
 
 **Real-time pacing drops backlog, never bursts.** `RealTimeStepper` carries
 fractional steps between frames, so simulated time tracks wall time × speed.

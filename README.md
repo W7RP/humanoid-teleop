@@ -49,12 +49,17 @@ teleports the robot into a pose.
 - **Teleoperation:** the operator's arm directions are replayed with the
   robot's own limb lengths, solved by damped-least-squares IK, and handed to
   the balance controller as rate-limited, gravity-compensated arm and waist
-  targets. The legs stay with the balance controller. See
+  targets. The legs stay with the balance and walking controllers. See
   [docs/retargeting.md](docs/retargeting.md).
 - **Intent:** debounced, rule-based recognition of LOOK, POINT, REACH,
   CROUCH, WALK, RUN, TURN, STRAFE and STOP, plus a walking-in-place gait
   detector. It produces the locomotion command and the robot's crouch. See
   [docs/intent.md](docs/intent.md).
+- **Locomotion:** a capture-point walking controller. It plans footholds
+  along the commanded path and the capture point over them, moves each
+  foothold by the predicted capture-point error, and drives the legs with IK
+  plus contact-consistent torques. The operator's gait or the keyboard
+  drives it. See [docs/locomotion.md](docs/locomotion.md).
 - **Front end:** PySide6. The window draws frames and forwards clicks and
   contains no robotics logic.
 - **Engineering:** typed YAML config with no defaults hidden in code, strict
@@ -73,11 +78,50 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | 3 | Human pose: webcam/video, MediaPipe, filtering, skeleton | **done** |
 | 4 | Upper-body teleoperation (retargeting + IK) | **done** |
 | 5 | Intent layer: look, point, reach, crouch, turn, walk, run | **done** |
-| 6 | Locomotion: gait detection, footsteps, walking controller | next |
-| 7 | Robot first-person and split views | |
+| 6 | Locomotion: gait detection, footsteps, walking controller | **done** |
+| 7 | Robot first-person and split views | next |
 | 8 | Simulated sensors and state estimation | |
 | 9 | Deterministic recording and replay | |
 | 10 | Robustness experiments: latency, noise, dropouts | |
+
+## What Milestone 6 showed
+
+![The operator walks in place; the robot walks forward, with its footholds drawn on the floor](docs/images/walking_operator.png)
+
+The robot walks. Stepping in place walks it forward, faster with a faster
+cadence. Turning the shoulders turns it, and stepping aside sidesteps. A raised
+pair of hands brings it to a stop with its feet together, and it stands back up
+under the standing balance controller. The keyboard drives it too. Its arms
+keep following the operator throughout. Across 19 commands and operator
+motions of 60 s each, it never fell. It walks up to 0.25 m/s forward,
+0.15 m/s back and 0.1 m/s sideways, and turns at 0.3 rad/s.
+
+The walking itself is textbook: footholds along the commanded path, a
+capture-point plan over them, the foothold nudged by where the capture point
+is heading, and torques that know the feet carry the weight. Most of the
+work went into surviving an operator. In order of discovery:
+
+- **The friction setting did nothing.** The robot model gives its feet
+  priority 1 and friction 0.6, which overrides the floor's 1.0. An operator
+  running in place spun the robot's feet on the floor until the floor got
+  the higher priority.
+- **One stance foot slipping started a feedback loop.** The controller still
+  thought the foot was where it landed, so the pelvis lagged by the slip.
+  The swing leg twisted to catch up, which slipped the stance foot further.
+  Every turn command fell, except one lucky one that had passed the early
+  tests. Reading the stance foot's actual heading ended it.
+- **The operator's arm swing tipped the robot over.** The operator's arms
+  swing at 0.9 Hz and the robot strides at 0.83 Hz. Their phases drift
+  through every relation, and some of them push a turn over. Arm motion is
+  now low-passed while walking: pointing passes, swinging mostly doesn't.
+- **Results flipped with every parameter.** Near its limits, walking is
+  chaotic, and a single test case is luck. Tuning moved to a fixed battery
+  of 26 hard cases, from 19 to 24 survivors, and a wider experiment.
+
+What it can't do: big asymmetric arm poses while walking (one arm out
+sideways, or overhead while turning) can still tip it, and it only walks on
+flat ground at one cadence. Details are in
+[docs/locomotion.md](docs/locomotion.md).
 
 ## What Milestone 5 showed
 
@@ -87,8 +131,8 @@ The robot now responds to what the operator means as well as how they move.
 Walking in place produces a forward-velocity command from the step cadence;
 turning the shoulders produces a yaw rate; stepping sideways strafes; both
 hands up halts everything. Crouching lowers the robot 17 cm while it keeps
-its balance. The robot can't walk yet, so locomotion commands are shown but
-it holds its stance, and the rest of the system doesn't mind.
+its balance. The robot couldn't walk yet, so locomotion commands were shown
+but it held its stance, and the rest of the system didn't mind.
 
 Each intent is a plain rule with thresholds in the config, so a decision can
 be explained by reading one line. To measure them, I scripted a 58 s operator
@@ -182,14 +226,15 @@ how much a real balance controller buys over just holding every joint stiff.
 
 | Push (100 ms on the torso) | stiff joint PD | capture-point balance |
 |---|---|---|
-| forward | 61 N | **89 N** |
+| forward | 56 N | **89 N** |
 | backward | 38 N | **66 N** |
-| sideways | 122 N | 122 N |
+| sideways | 112 N | 122 N |
 
 Forward, the balance controller reaches 96 % of the theoretical limit for an
-ankle-only strategy, m·ω·d ≈ 9.3 N·s. Sideways it adds nothing, and it can't:
-each foot is 6 cm wide, so ankle roll barely moves the centre of pressure, and
-the stance width does all the work. Backward is 25 % short of theory, which I
+ankle-only strategy, m·ω·d ≈ 9.3 N·s. Sideways it adds little, and it can't
+add much: each foot is 6 cm wide, so ankle roll barely moves the centre of
+pressure, and the stance width does most of the work. (Re-measured in
+Milestone 6, after a fix gave the feet the configured friction.) Backward is 25 % short of theory, which I
 haven't fully explained (see [docs/experiments.md](docs/experiments.md)).
 
 The controller also predicts falls. Once the capture point leaves the support
@@ -257,17 +302,23 @@ notes (including WSL and ROS environment quirks) are in
 - Perception tracks one person, and depth (toward or away from the camera) is
   its least reliable axis. The live webcam path hasn't run against a real
   camera yet: WSL needs usbipd to see one.
-- Balance uses ankle torques only: no hip strategy and no stepping, so
-  sideways balance relies on stance width alone.
+- Standing balance uses ankle torques only: no hip strategy, and a push
+  while standing isn't answered with a step. Stepping exists only while
+  walking.
+- Walking is slow (0.25 m/s at most), fixed in cadence and flat-footed, on
+  flat ground. Turning allows only slow forward walking. Big asymmetric arm
+  poses while walking can tip the robot over.
 - Controllers read ground-truth state from the simulator until the sensor and
   estimation milestone.
 - The motor model is a linear torque-speed curve with an assumed knee. There
   are no current dynamics or gearbox friction.
 - The 29-DOF G1 has rigid hands, and its feet touch the ground through eight
   contact points.
-- The pure-Python control loop runs at about 3× real time headless.
+- The pure-Python control loop runs at about 3× real time headless when
+  standing and 2.4× when walking.
 
-More detail is in [docs/control.md](docs/control.md) and
+More detail is in [docs/control.md](docs/control.md),
+[docs/locomotion.md](docs/locomotion.md) and
 [docs/robot_model.md](docs/robot_model.md).
 
 ## License

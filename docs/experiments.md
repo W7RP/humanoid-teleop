@@ -23,10 +23,16 @@ how much does the balance controller add over joint stiffness alone?
 
 | Direction | `posture` (stiff PD) | `balance` (DCM + ankle CoP) | Gain |
 |---|---|---|---|
-| forward | 61 N (6.1 N·s) | 89 N (8.9 N·s) | +46 % |
+| forward | 56 N (5.6 N·s) | 89 N (8.9 N·s) | +59 % |
 | backward | 38 N (3.8 N·s) | 66 N (6.6 N·s) | +74 % |
-| left | 122 N (12.2 N·s) | 122 N (12.2 N·s) | 0 |
-| right | 122 N (12.2 N·s) | 122 N (12.2 N·s) | 0 |
+| left | 112 N (11.2 N·s) | 122 N (12.2 N·s) | +9 % |
+| right | 112 N (11.2 N·s) | 122 N (12.2 N·s) | +9 % |
+
+Re-measured in Milestone 6. Until then the feet's own friction (0.6) silently
+overrode the configured floor friction (1.0); see
+[locomotion.md](locomotion.md#what-tuning-found). With the configured value,
+`balance` is unchanged, while `posture` lost 5 N forward and 10 N sideways
+(previously 61 N and 122 N). That cause wasn't investigated further.
 
 **Comparison with theory.** For the inverted pendulum with ankle torque
 only, an impulse J gives the COM a velocity J/m and moves the DCM by
@@ -48,10 +54,10 @@ $$ J_\text{max} \approx m\,\omega\,d = 33.3 \times 3.7 \times 0.075 \approx 9.3\
   Stiffer hips and knees (400 instead of 200) changed nothing. Pure torque
   ankles (kp = 0) moved backward to 70 N but forward down to 84 N. A hip
   strategy is the principled fix and is left for later.
-- **Left and right: identical for both controllers.** Each foot is only 6 cm
-  wide, so ankle roll can shift the CoP about 2 cm out of the polygon's
-  ±15 cm. The lateral limit is set by stance geometry, and balancing laterally
-  would need load transfer between the legs (see
+- **Left and right: nearly the same for both controllers.** Each foot is only
+  6 cm wide, so ankle roll can shift the CoP about 2 cm out of the polygon's
+  ±15 cm. The lateral limit is set mostly by stance geometry, and balancing
+  laterally would need load transfer between the legs (see
   [control.md](control.md#limitations)).
 - **`posture`'s backward weakness is its resting offset.** It stands with its
   COM 3.6 cm behind the polygon centre, so it has 3.6 cm less room backward.
@@ -63,6 +69,32 @@ begins. The fall flag trips 0.6 s after that.
 These thresholds back the scenario tests in
 `tests/integration/test_balance_scenarios.py`. The tests push about 10 N inside
 the measured limits on each side.
+
+## Walking envelope (Milestone 6)
+
+**Question:** which walking commands does the robot execute without falling,
+and how closely does it track them?
+
+**Method** (`python -m humanoid_teleop.experiments.walking_envelope`): 19
+cases of 60 s each, run in parallel. Fourteen are fixed commands (as the
+keyboard gives them). Five are synthetic operators, whose gait drives the
+legs and whose arms are teleoperated: walking, running, turning and strafing
+in place, and the 58 s intent scenario. A case fails if the fall flag trips.
+Velocities are averaged in the robot's heading frame after the first 4 s.
+
+**Results:** all 19 survive. Turning tracks to 0.01 rad/s, and forward
+walking is 10–20 % short. Backward walking overshoots by a third, and
+sidestepping by 30 %. The table is in
+[locomotion.md](locomotion.md#envelope), with the limits that
+`--no-envelope` found.
+
+**How the defaults were chosen.** Walking near its limits is chaotic: one
+parameter change could flip a case from falling at 8 s to surviving 60 s and
+back. The gains were therefore compared on a fixed battery of 26 hard cases
+(turns with arm swing, arm motions, starts at different phases), not on any
+single run. DCM gain 2 with foot-placement gain 0.7 survived 24 of the 26,
+against 19 for the previous 3 and 0.5. The two failures are large
+asymmetric arm poses while walking.
 
 ## Intent accuracy (Milestone 5)
 
@@ -96,8 +128,13 @@ controller lag and contact.
 | wave | 6 / 23 | 1.6 | 0 | no |
 | look | 5 / 10 | 2.5 | 0 | no |
 | lean | 3 / 14 | 1.1 | 0 | no |
-| squat | 6 / 12 | 2.0 | 0 | no |
-| walk | 32 / 46 | 1.2 | 0 | no |
+| squat | 7 / 15 | 2.2 | 0 | no |
+| walk | 125 / 177 | 1.2 | 0 | no |
+
+Since Milestone 6, walking in place walks the robot. Its arms then follow
+through a 0.5 s low-pass that leaves out most of the arm swing on purpose
+([locomotion.md](locomotion.md)), which is the walk row's error. Standing,
+it was 32 / 46 mm.
 
 The path to these numbers is in [retargeting.md](retargeting.md). The first
 end-to-end run had medians up to 190 mm, hands hitting the hips, and IK

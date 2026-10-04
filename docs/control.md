@@ -2,8 +2,9 @@
 
 Milestone 2 adds the lower half of the control stack: joint PD control, a
 motor model on the physics side, and a standing balance controller. Upper-body
-targets (Milestone 4) and locomotion (Milestone 6) will feed into the same
-joint-target interface later.
+targets (Milestone 4) feed into the same joint-target interface. While the
+robot walks (Milestone 6), the balance controller hands the legs to the
+walking controller ([locomotion.md](locomotion.md)) and keeps the upper body.
 
 ```text
 RobotState (ground truth for now; the estimator's output from Milestone 8)
@@ -178,14 +179,17 @@ lowers the pelvis from 0.777 to 0.613 m and stays STABLE throughout.
   the lateral CoP only about 2 cm, nowhere near the ±15 cm of the
   double-support polygon. Moving it further means shifting load between the
   legs (a hip load/unload strategy), which isn't implemented. Lateral push
-  tolerance is identical with and without the balance controller (see
+  tolerance is nearly the same with and without the balance controller (see
   [experiments.md](experiments.md)), so it comes from stance geometry alone.
-- **No hip strategy and no stepping.** Once the CoP saturates, the robot can't
-  generate more restoring moment. The obvious next steps are trunk rotation
-  (angular momentum) and a capture step, which belongs with locomotion.
-- **No gravity compensation.** Without an inverse-dynamics model, the PD loops
-  carry gravity load as steady-state error: about 1 cm of COM offset in
-  `balance`, 3.6 cm in `posture`.
+- **No hip strategy and no stepping while standing.** Once the CoP saturates,
+  the robot can't generate more restoring moment. The walking controller does
+  capture-point foot placement, but a push to a standing robot isn't
+  answered with a step: that would need push detection to start walking.
+- **No gravity compensation in the legs while standing.** The PD loops carry
+  the legs' gravity load as steady-state error: about 1 cm of COM offset in
+  `balance`, 3.6 cm in `posture`. (The arms have gravity compensation since
+  Milestone 4, and walking uses contact-consistent gravity torques for every
+  joint.)
 - **Ground truth in the loop.** COM, COM velocity and foot forces come straight
   from the simulator. Milestone 8 replaces them with estimates from simulated
   sensors.
