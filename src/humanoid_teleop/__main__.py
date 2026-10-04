@@ -44,8 +44,11 @@ def _parser() -> argparse.ArgumentParser:
 
     commands.add_parser("fetch-models", help="download and verify the pose model")
 
-    snapshot = commands.add_parser("snapshot", help="render the third-person view to PNG")
+    snapshot = commands.add_parser("snapshot", help="render a robot view to PNG")
     snapshot.add_argument("--time", type=float, default=0.0, help="sim seconds to run first")
+    snapshot.add_argument(
+        "--view", choices=("third", "first"), default="third", help="observer or head camera"
+    )
     snapshot.add_argument("--output", type=Path, required=True)
     return parser
 
@@ -54,7 +57,7 @@ def _print_info(config: AppConfig) -> int:
     from humanoid_teleop.simulation.environment import build_world
     from humanoid_teleop.simulation.robot import describe_robot
 
-    model = build_world(config.simulation, config.scene, config.viewer)
+    model = build_world(config.simulation, config.scene, config.viewer, config.head_camera)
     robot = describe_robot(model)
     print(f"model:      {config.simulation.model_path}")
     print(f"base body:  {robot.base_body}")
@@ -90,7 +93,7 @@ def _dispatch(command: str, config: AppConfig, args: argparse.Namespace) -> int:
         ),
         "pose": lambda: _run_pose(config, args),
         "fetch-models": lambda: application.fetch_models(config),
-        "snapshot": lambda: application.run_snapshot(config, args.time, args.output),
+        "snapshot": lambda: application.run_snapshot(config, args.time, args.output, args.view),
     }
     return handlers[command]()
 

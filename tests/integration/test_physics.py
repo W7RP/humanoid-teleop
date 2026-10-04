@@ -48,7 +48,7 @@ def test_free_fall_follows_gravity(sim: MujocoSimulation) -> None:
 
 def _horizontal_com_drift(config: AppConfig, timestep: float) -> float:
     """COM drift in flight under 0.2 s of large random joint torques."""
-    spec = build_world_spec(config.simulation, config.scene, config.viewer)
+    spec = build_world_spec(config.simulation, config.scene, config.viewer, config.head_camera)
     spec.option.timestep = timestep
     sim = MujocoSimulation(spec.compile(), config.simulation, config.robot)
     sim.place_base(np.array([0.0, 0.0, 5.0]))

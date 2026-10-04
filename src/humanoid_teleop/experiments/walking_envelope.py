@@ -1,6 +1,7 @@
 """Walking envelope: survival and velocity tracking per walking command.
 
-Each case starts from standing and either drives the robot with a fixed
+Each case starts from standing, on an empty floor (no props), and either
+drives the robot with a fixed
 command (as the keyboard does) or attaches a synthetic operator, whose arms
 are teleoperated and whose gait intent drives the legs. A case survives if
 the ground-truth fall flag never trips for ``--duration`` seconds. Achieved
@@ -150,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.disable(logging.WARNING)
 
     config = load_config(args.config)
+    # An empty floor: the props would stop long straight walks.
+    config = dataclasses.replace(config, scene=dataclasses.replace(config.scene, props=()))
     if args.no_envelope:
         locomotion = dataclasses.replace(config.locomotion, envelope=UNLIMITED)
         config = dataclasses.replace(config, locomotion=locomotion)

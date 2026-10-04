@@ -178,3 +178,31 @@ def test_drive_keys_walk_the_robot(window: MainWindow, session: SimulationSessio
     assert _label(window, "status_walk_cmd").text() == "+0.25 +0.00 +0.00"
     QTest.keyRelease(window, Qt.Key.Key_W)
     assert session.status().drive_source == "none"
+
+
+def _visible(window: MainWindow, name: str) -> bool:
+    widget = window.findChild(QLabel, name)
+    assert widget is not None
+    return widget.isVisibleTo(window)
+
+
+def test_view_modes_show_the_robot_pov_where_chosen(window: MainWindow) -> None:
+    combo = window.findChild(QComboBox, "viewCombo")
+    assert combo is not None
+    window.show()
+    window.set_view("third")
+    assert not _visible(window, "povView")
+    combo.setCurrentIndex(combo.findData("split"))
+    assert window.view == "split" and _visible(window, "povView")
+    assert not _visible(window, "operatorView")  # no operator attached
+    window.set_view("first")
+    assert not _visible(window, "povView")  # the head camera is the main view
+
+
+def test_v_key_cycles_the_view(window: MainWindow) -> None:
+    window.set_view("third")
+    seen = []
+    for _ in range(3):
+        QTest.keyClick(window, Qt.Key.Key_V)
+        seen.append(window.view)
+    assert seen == ["first", "split", "third"]

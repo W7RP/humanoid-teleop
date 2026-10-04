@@ -7,7 +7,6 @@ import math
 import signal
 import sys
 import time
-from collections.abc import Callable
 from pathlib import Path
 
 import mujoco
@@ -21,17 +20,15 @@ from humanoid_teleop.common.config import AppConfig, FilterKind
 from humanoid_teleop.common.errors import RenderingUnavailableError
 from humanoid_teleop.common.logging import fields
 from humanoid_teleop.perception.pose_estimator import fetch_model
-from humanoid_teleop.visualization.cameras import OffscreenRenderer
+from humanoid_teleop.visualization.cameras import OffscreenRenderer, RendererFactory
 
 log = logging.getLogger(__name__)
 
 
-def _renderer_factory(config: AppConfig) -> Callable[[mujoco.MjModel], OffscreenRenderer]:
-    def make(model: mujoco.MjModel) -> OffscreenRenderer:
+def _renderer_factory(config: AppConfig) -> RendererFactory:
+    def make(model: mujoco.MjModel, width: int, height: int) -> OffscreenRenderer:
         viewer = config.viewer
-        return OffscreenRenderer(
-            model, viewer.width, viewer.height, viewer.shadows, viewer.reflections
-        )
+        return OffscreenRenderer(model, width, height, viewer.shadows, viewer.reflections)
 
     return make
 
@@ -63,6 +60,8 @@ def run_sandbox(config: AppConfig, teleop: str | None = None) -> int:
         config.viewer.frame_rate,
         config.disturbance,
         config.perception.landmark_confidence_threshold,
+        view=config.viewer.view,
+        pov_frame_rate=config.head_camera.frame_rate,
     )
     window.show()
     return app.exec()
@@ -126,14 +125,14 @@ def _teleop_fields(status: SessionStatus) -> dict[str, object]:
     return fields_
 
 
-def run_snapshot(config: AppConfig, sim_time: float, output: Path) -> int:
-    """Simulate passively until ``sim_time`` and save the third-person view as PNG."""
+def run_snapshot(config: AppConfig, sim_time: float, output: Path, view: str = "third") -> int:
+    """Simulate until ``sim_time`` and save the third-person (or head camera) view as PNG."""
     from PySide6.QtGui import QImage
 
     session = SimulationSession(config, renderer_factory=_renderer_factory(config))
     sim = session.simulation
     session.advance(round(sim_time / sim.timestep))
-    frame = session.render_third_person()
+    frame = session.render_first_person() if view == "first" else session.render_third_person()
     session.close()
     if frame is None:
         raise RenderingUnavailableError("snapshot session has no renderer")

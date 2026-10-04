@@ -1,4 +1,4 @@
-"""Main window: third-person viewport, run and disturbance controls, status.
+"""Main window: robot views, operator video, run and disturbance controls, status.
 
 The window owns no robotics logic. Each timer tick it tells the session how
 much wall time passed, then displays the rendered frame and status; buttons
@@ -7,6 +7,7 @@ forward to session methods.
 
 from __future__ import annotations
 
+import math
 import time
 
 from PySide6.QtCore import QEvent, Qt, QTimer
@@ -26,8 +27,9 @@ from PySide6.QtWidgets import (
 )
 
 from humanoid_teleop.app.session import PushDirection, SessionStatus, SimulationSession
-from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig
+from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig, ViewMode
 from humanoid_teleop.common.math import yaw_angle
+from humanoid_teleop.visualization.cameras import RgbImage
 from humanoid_teleop.visualization.pose_overlay import blank_canvas, draw_pose
 from humanoid_teleop.visualization.ui.balance_view import BalanceView
 from humanoid_teleop.visualization.ui.drive_keys import DRIVE_HELP, DRIVE_KEYS, drive_command
@@ -35,6 +37,7 @@ from humanoid_teleop.visualization.ui.forms import RowForm
 from humanoid_teleop.visualization.ui.intent_format import intent_rows
 from humanoid_teleop.visualization.ui.qt_images import to_qimage
 from humanoid_teleop.visualization.ui.status_format import Row, status_rows
+from humanoid_teleop.visualization.ui.views import VIEW_LABELS, layout_for, next_view
 
 SPEED_CHOICES = (0.1, 0.25, 0.5, 1.0, 2.0)
 _SIDE_PANEL_WIDTH = 300
@@ -48,42 +51,43 @@ class MainWindow(QMainWindow):
         frame_rate: float,
         disturbance: DisturbanceConfig,
         pose_threshold: float = 0.5,
+        *,
+        view: ViewMode = "split",
+        pov_frame_rate: float = 30.0,
     ) -> None:
         super().__init__()
         self._session = session
         self._disturbance = disturbance
         self._pose_threshold = pose_threshold
+        self._view: ViewMode = view
+        self._pov_period = 1.0 / pov_frame_rate
+        self._last_pov = -math.inf
+        self._has_operator = session.status().teleop is not None
         self.setWindowTitle("Humanoid Teleop")
 
-        self._viewport = QLabel("rendering unavailable")
-        self._viewport.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._viewport.setMinimumSize(640, 360)
-        self._viewport.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self._viewport.setStyleSheet("background-color: #111; color: #888;")
+        self._viewport = _image_label("viewport", "rendering unavailable", 640, 360)
         # Drive keys reach the window from the viewport; a focused combo box
         # would eat letters for its own search.
         self._viewport.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._held_keys: frozenset[str] = frozenset()
 
-        # The operator panel sits under the robot view, where the robot's
-        # first-person camera will join it (Milestone 7).
-        self._operator = QLabel("operator video")
-        self._operator.setObjectName("operatorView")
-        self._operator.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._operator.setMinimumSize(320, 200)
-        self._operator.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self._operator.setStyleSheet("background-color: #111; color: #888;")
+        # Below the main view, as the operator would arrange it: themselves on
+        # the left, what the robot sees on the right.
+        self._operator = _image_label("operatorView", "operator video", 320, 200)
+        self._pov = _image_label("povView", "robot camera unavailable", 320, 200)
+        self._operator_pane = _captioned("Operator", self._operator)
+        self._pov_pane = _captioned("Robot POV (head camera)", self._pov)
         self._intent = RowForm("Operator intent", "intent")
         self._intent.setFixedWidth(_INTENT_PANEL_WIDTH)
-        operator_row = QHBoxLayout()
-        operator_row.addWidget(self._operator, 1)
-        operator_row.addWidget(self._intent)
-        self._operator_row = QWidget()
-        self._operator_row.setLayout(operator_row)
-        self._operator_row.setVisible(session.status().teleop is not None)
+        lower = QHBoxLayout()
+        lower.addWidget(self._operator_pane, 1)
+        lower.addWidget(self._pov_pane, 1)
+        lower.addWidget(self._intent)
+        self._lower_row = QWidget()
+        self._lower_row.setLayout(lower)
         views = QVBoxLayout()
         views.addWidget(self._viewport, 3)
-        views.addWidget(self._operator_row, 2)
+        views.addWidget(self._lower_row, 2)
 
         root = QVBoxLayout()
         root.addLayout(self._build_run_controls())
@@ -96,6 +100,7 @@ class MainWindow(QMainWindow):
         container.setLayout(root)
         self.setCentralWidget(container)
         self.resize(1320, 820)
+        self._apply_view()
         self._viewport.setFocus()
 
         self._last_tick = time.perf_counter()
@@ -149,6 +154,12 @@ class MainWindow(QMainWindow):
         self._teleop.setChecked(self._session.teleop_enabled)
         self._teleop.setEnabled(self._session.status().teleop is not None)
         self._teleop.toggled.connect(self._teleop_toggled)
+        self._view_combo = QComboBox()
+        self._view_combo.setObjectName("viewCombo")
+        for mode, label in VIEW_LABELS.items():
+            self._view_combo.addItem(label, mode)
+        self._view_combo.setCurrentIndex(self._view_combo.findData(self._view))
+        self._view_combo.currentIndexChanged.connect(self._view_changed)
 
         controls = QHBoxLayout()
         controls.addWidget(self._run_button)
@@ -161,6 +172,9 @@ class MainWindow(QMainWindow):
         controls.addSpacing(16)
         controls.addWidget(self._markers)
         controls.addWidget(self._teleop)
+        controls.addSpacing(16)
+        controls.addWidget(QLabel("View (V)"))
+        controls.addWidget(self._view_combo)
         controls.addStretch(1)
         drive_help = QLabel(DRIVE_HELP)
         drive_help.setStyleSheet("color: #888;")
@@ -227,6 +241,10 @@ class MainWindow(QMainWindow):
 
     def _drive_key(self, event: QKeyEvent, pressed: bool) -> bool:
         key = event.text().upper()
+        if key == "V":
+            if pressed and not event.isAutoRepeat():
+                self.set_view(next_view(self._view))
+            return True
         if key not in DRIVE_KEYS:
             return False
         if not event.isAutoRepeat():
@@ -251,17 +269,41 @@ class MainWindow(QMainWindow):
         self._last_tick = now
         self._refresh()
 
+    @property
+    def view(self) -> ViewMode:
+        return self._view
+
+    def set_view(self, mode: ViewMode) -> None:
+        self._view = mode
+        self._last_pov = -math.inf  # draw a newly shown POV at once
+        self._view_combo.setCurrentIndex(self._view_combo.findData(mode))
+        self._apply_view()
+        self._refresh()
+
+    def _view_changed(self) -> None:
+        mode = self._view_combo.currentData()
+        if mode != self._view:
+            self.set_view(mode)
+
+    def _apply_view(self) -> None:
+        layout = layout_for(self._view)
+        self._operator_pane.setVisible(self._has_operator)
+        self._intent.setVisible(self._has_operator)
+        self._pov_pane.setVisible(layout.pov_panel)
+        self._lower_row.setVisible(self._has_operator or layout.pov_panel)
+
     def _refresh(self) -> None:
-        frame = self._session.render_third_person(show_balance=self._markers.isChecked())
-        if frame is not None:
-            pixmap = QPixmap.fromImage(to_qimage(frame))
-            self._viewport.setPixmap(
-                pixmap.scaled(
-                    self._viewport.size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
+        # Only the views on screen are rendered: each costs a full scene draw.
+        layout = layout_for(self._view)
+        if layout.main_first_person:
+            _show_image(self._viewport, self._session.render_first_person(full_size=True))
+        else:
+            show_balance = self._markers.isChecked()
+            _show_image(self._viewport, self._session.render_third_person(show_balance))
+        now = time.perf_counter()
+        if layout.pov_panel and now - self._last_pov >= self._pov_period:
+            self._last_pov = now
+            _show_image(self._pov, self._session.render_first_person())
         status = self._session.status()
         for row in status_rows(status):
             self._show_row(row)
@@ -278,15 +320,7 @@ class MainWindow(QMainWindow):
             return
         frame = perception.sample.frame
         image = frame.image if frame is not None else blank_canvas(*perception.raw.image_size)
-        image = draw_pose(image, perception.filtered, self._pose_threshold)
-        pixmap = QPixmap.fromImage(to_qimage(image))
-        self._operator.setPixmap(
-            pixmap.scaled(
-                self._operator.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
+        _show_image(self._operator, draw_pose(image, perception.filtered, self._pose_threshold))
 
     def _show_row(self, row: Row) -> None:
         label = self._status_labels.get(row.key)
@@ -303,3 +337,39 @@ class MainWindow(QMainWindow):
         self._timer.stop()
         self._session.close()
         super().closeEvent(event)
+
+
+def _image_label(name: str, placeholder: str, width: int, height: int) -> QLabel:
+    label = QLabel(placeholder)
+    label.setObjectName(name)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setMinimumSize(width, height)
+    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+    label.setStyleSheet("background-color: #111; color: #888;")
+    return label
+
+
+def _captioned(caption: str, content: QWidget) -> QWidget:
+    title = QLabel(caption)
+    title.setStyleSheet("color: #666;")
+    column = QVBoxLayout()
+    column.setContentsMargins(0, 0, 0, 0)
+    column.addWidget(title)
+    column.addWidget(content, 1)
+    pane = QWidget()
+    pane.setLayout(column)
+    return pane
+
+
+def _show_image(label: QLabel, image: RgbImage | None) -> None:
+    """Fit an image into a label, keeping its aspect ratio; None leaves it as is."""
+    if image is None:
+        return
+    pixmap = QPixmap.fromImage(to_qimage(image))
+    label.setPixmap(
+        pixmap.scaled(
+            label.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    )

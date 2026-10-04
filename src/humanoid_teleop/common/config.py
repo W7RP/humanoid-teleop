@@ -73,6 +73,8 @@ class BalanceConfig:
 
 ControlMode = Literal["passive", "posture", "balance"]
 CONTROL_MODES: tuple[ControlMode, ...] = typing.get_args(ControlMode)
+ViewMode = Literal["third", "first", "split"]  # third-person, first-person, both
+VIEW_MODES: tuple[ViewMode, ...] = typing.get_args(ViewMode)
 
 
 @dataclass(frozen=True)
@@ -310,20 +312,52 @@ class LocomotionConfig:
     envelope: EnvelopeConfig
 
 
+PropShape = Literal["box", "cylinder", "sphere"]
+# Size parameters per shape, in MuJoCo's convention (half-sizes).
+PROP_SIZES: dict[str, int] = {"box": 3, "cylinder": 2, "sphere": 1}
+
+
+@dataclass(frozen=True)
+class PropConfig:
+    """A static object in the world: something to see and to bump into."""
+
+    name: str
+    shape: PropShape
+    size: tuple[float, ...]  # box: half x, y, z; cylinder: radius, half height; sphere: radius
+    position: tuple[float, float, float]  # m, centre
+    yaw_deg: float
+    rgba: tuple[float, float, float, float]
+
+
 @dataclass(frozen=True)
 class SceneConfig:
     floor_size: float
     floor_friction: float
+    props: tuple[PropConfig, ...]
 
 
 @dataclass(frozen=True)
 class ViewerConfig:
     width: int
     height: int
+    view: ViewMode  # what the main window shows at start
     shadows: bool
     reflections: bool
     frame_rate: float
     max_steps_per_frame: int
+
+
+@dataclass(frozen=True)
+class HeadCameraConfig:
+    """The robot's first-person camera, fixed to a body (the G1 has no neck)."""
+
+    body: str
+    position: tuple[float, float, float]  # m, in the body's frame
+    pitch_deg: float  # downward tilt from the body's forward (+x) axis
+    fovy_deg: float  # vertical field of view
+    width: int  # px of the rendered image
+    height: int
+    frame_rate: float  # Hz the POV panel is redrawn at (the main view follows viewer.frame_rate)
 
 
 @dataclass(frozen=True)
@@ -357,6 +391,7 @@ class AppConfig:
     scene: SceneConfig
     viewer: ViewerConfig
     third_person_camera: ThirdPersonCameraConfig
+    head_camera: HeadCameraConfig
     logging: LoggingConfig
 
 
@@ -378,6 +413,35 @@ def load_config(path: Path | None = None) -> AppConfig:
     return config
 
 
+def _validate_scene(scene: SceneConfig) -> None:
+    names = [prop.name for prop in scene.props]
+    if len(set(names)) != len(names):
+        raise ConfigError("scene.props names must be unique")
+    for prop in scene.props:
+        if len(prop.size) != PROP_SIZES[prop.shape] or min(prop.size) <= 0.0:
+            raise ConfigError(
+                f"scene.props {prop.name!r}: a {prop.shape} takes "
+                f"{PROP_SIZES[prop.shape]} positive size values"
+            )
+
+
+def _validate_views(config: AppConfig) -> None:
+    viewer = config.viewer
+    if viewer.width <= 0 or viewer.height <= 0:
+        raise ConfigError("viewer.width and viewer.height must be positive")
+    if viewer.frame_rate <= 0.0:
+        raise ConfigError("viewer.frame_rate must be positive")
+    if viewer.max_steps_per_frame < 1:
+        raise ConfigError("viewer.max_steps_per_frame must be at least 1")
+    if viewer.view not in VIEW_MODES:
+        raise ConfigError(f"viewer.view must be one of {VIEW_MODES}, got {viewer.view!r}")
+    if config.third_person_camera.distance <= 0.0:
+        raise ConfigError("third_person_camera.distance must be positive")
+    head = config.head_camera
+    if not 0.0 < head.fovy_deg < 180.0 or min(head.width, head.height, head.frame_rate) <= 0:
+        raise ConfigError("head_camera needs 0 < fovy_deg < 180, a size and a frame rate")
+
+
 def _validate(config: AppConfig) -> None:
     sim = config.simulation
     if sim.timestep <= 0.0:
@@ -388,14 +452,8 @@ def _validate(config: AppConfig) -> None:
         raise ConfigError("simulation.fall_tilt_threshold_deg must be in (0, 180]")
     if not sim.model_path.is_file():
         raise ConfigError(f"simulation.model_path does not exist: {sim.model_path}")
-    if config.viewer.width <= 0 or config.viewer.height <= 0:
-        raise ConfigError("viewer.width and viewer.height must be positive")
-    if config.viewer.frame_rate <= 0.0:
-        raise ConfigError("viewer.frame_rate must be positive")
-    if config.viewer.max_steps_per_frame < 1:
-        raise ConfigError("viewer.max_steps_per_frame must be at least 1")
-    if config.third_person_camera.distance <= 0.0:
-        raise ConfigError("third_person_camera.distance must be positive")
+    _validate_views(config)
+    _validate_scene(config.scene)
     if not 0.0 <= config.robot.torque_speed_knee_fraction < 1.0:
         raise ConfigError("robot.torque_speed_knee_fraction must be in [0, 1)")
     if any(rule.value <= 0.0 for rule in config.robot.velocity_limits):

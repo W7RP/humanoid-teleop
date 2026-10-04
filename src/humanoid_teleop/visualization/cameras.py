@@ -17,6 +17,8 @@ from humanoid_teleop.common.config import ThirdPersonCameraConfig
 from humanoid_teleop.common.errors import ModelError, RenderingUnavailableError
 
 RgbImage = NDArray[np.uint8]
+# Builds a renderer for a model at a (width, height) in pixels.
+RendererFactory = Callable[[mujoco.MjModel, int, int], "OffscreenRenderer"]
 
 
 def third_person_camera(model: mujoco.MjModel, config: ThirdPersonCameraConfig) -> mujoco.MjvCamera:
@@ -30,6 +32,17 @@ def third_person_camera(model: mujoco.MjModel, config: ThirdPersonCameraConfig) 
     camera.distance = config.distance
     camera.azimuth = config.azimuth
     camera.elevation = config.elevation
+    return camera
+
+
+def first_person_camera(model: mujoco.MjModel, name: str) -> mujoco.MjvCamera:
+    """The model camera ``name`` (fixed to a robot body): what the robot sees."""
+    camera_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, name)
+    if camera_id < 0:
+        raise ModelError(f"model has no camera {name!r}")
+    camera = mujoco.MjvCamera()
+    camera.type = mujoco.mjtCamera.mjCAMERA_FIXED
+    camera.fixedcamid = camera_id
     return camera
 
 

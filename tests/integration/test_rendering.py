@@ -8,10 +8,16 @@ import mujoco
 import numpy as np
 import pytest
 
+from humanoid_teleop.app.session import SimulationSession
 from humanoid_teleop.common.config import AppConfig
 from humanoid_teleop.common.errors import RenderingUnavailableError
+from humanoid_teleop.simulation.environment import HEAD_CAMERA
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
-from humanoid_teleop.visualization.cameras import OffscreenRenderer, third_person_camera
+from humanoid_teleop.visualization.cameras import (
+    OffscreenRenderer,
+    first_person_camera,
+    third_person_camera,
+)
 
 pytestmark = pytest.mark.rendering
 
@@ -58,3 +64,47 @@ def test_rendering_does_not_change_physics_state(
     qpos = sim.data.qpos.copy()
     renderer.render(sim.data, camera)
     np.testing.assert_array_equal(sim.data.qpos, qpos)
+
+
+def test_robot_sees_its_own_hand_when_it_reaches_forward(
+    renderer: OffscreenRenderer, sim: MujocoSimulation
+) -> None:
+    camera = first_person_camera(sim.model, HEAD_CAMERA)
+    arms_down = renderer.render(sim.data, camera).astype(float)
+    shoulder = sim.robot.qpos_indices[sim.robot.joint_index("right_shoulder_pitch_joint")]
+    sim.data.qpos[shoulder] = -1.3  # arm raised forward
+    mujoco.mj_forward(sim.model, sim.data)
+    reaching = renderer.render(sim.data, camera).astype(float)
+    changed = np.abs(reaching - arms_down).max(axis=2) > 30
+    assert changed.mean() > 0.03  # the hand fills part of the view
+    # It enters from below, on the robot's right: the image's lower right.
+    rows, cols = np.nonzero(changed)
+    assert rows.mean() > HEIGHT / 2 and cols.mean() > WIDTH / 2
+
+
+def test_session_renders_both_views_at_their_configured_sizes(config: AppConfig) -> None:
+    def factory(model: mujoco.MjModel, width: int, height: int) -> OffscreenRenderer:
+        return OffscreenRenderer(model, width, height, shadows=False, reflections=False)
+
+    try:
+        session = SimulationSession(config, renderer_factory=factory)
+    except RenderingUnavailableError as exc:
+        pytest.skip(str(exc))
+    try:
+        third = session.render_third_person()
+        first = session.render_first_person()
+        full = session.render_first_person(full_size=True)
+        assert third is not None and first is not None and full is not None
+        assert third.shape == (config.viewer.height, config.viewer.width, 3)
+        assert first.shape == (config.head_camera.height, config.head_camera.width, 3)
+        assert full.shape == third.shape
+        assert not np.array_equal(third, full)  # a different camera
+    finally:
+        session.close()
+
+
+def test_session_without_a_renderer_has_no_views(config: AppConfig) -> None:
+    session = SimulationSession(config)
+    assert session.render_first_person() is None
+    assert session.render_third_person() is None
+    session.close()

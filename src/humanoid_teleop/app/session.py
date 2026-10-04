@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -41,9 +40,15 @@ from humanoid_teleop.kinematics.robot_model import KinematicModel
 from humanoid_teleop.locomotion.gait_controller import WalkingOutput
 from humanoid_teleop.motion.intent import Intent, IntentFrame
 from humanoid_teleop.retargeting.upper_body import TeleopResult, UpperBodyTeleop
-from humanoid_teleop.simulation.environment import build_world
+from humanoid_teleop.simulation.environment import HEAD_CAMERA, build_world
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
-from humanoid_teleop.visualization.cameras import OffscreenRenderer, RgbImage, third_person_camera
+from humanoid_teleop.visualization.cameras import (
+    OffscreenRenderer,
+    RendererFactory,
+    RgbImage,
+    first_person_camera,
+    third_person_camera,
+)
 from humanoid_teleop.visualization.overlays import (
     add_balance_markers,
     add_pointing_ray,
@@ -125,10 +130,10 @@ class SimulationSession:
     def __init__(
         self,
         config: AppConfig,
-        renderer_factory: Callable[[mujoco.MjModel], OffscreenRenderer] | None = None,
+        renderer_factory: RendererFactory | None = None,
     ) -> None:
         self._config = config
-        model = build_world(config.simulation, config.scene, config.viewer)
+        model = build_world(config.simulation, config.scene, config.viewer, config.head_camera)
         self._sim = MujocoSimulation(model, config.simulation, config.robot)
         self._gravity = float(np.linalg.norm(config.simulation.gravity))
         keyframe = self._sim.keyframe_joint_positions
@@ -157,7 +162,14 @@ class SimulationSession:
         self._recovery = RecoveryTracker()
         self._stepper = RealTimeStepper(self._sim.timestep, config.viewer.max_steps_per_frame)
         self._camera = third_person_camera(model, config.third_person_camera)
-        self._renderer = renderer_factory(model) if renderer_factory else None
+        self._head_camera = first_person_camera(model, HEAD_CAMERA)
+        self._renderer_factory = renderer_factory
+        viewer = config.viewer
+        self._renderer = (
+            renderer_factory(model, viewer.width, viewer.height) if renderer_factory else None
+        )
+        # Created on first use: a second GL context only when the POV is shown.
+        self._head_renderer: OffscreenRenderer | None = None
         self._running = False
         self._was_fallen = False
         self._last_status: BalanceStatus | None = None
@@ -339,9 +351,11 @@ class SimulationSession:
 
     def close(self) -> None:
         self.detach_teleop()
-        if self._renderer is not None:
-            self._renderer.close()
-            self._renderer = None
+        for renderer in (self._renderer, self._head_renderer):
+            if renderer is not None:
+                renderer.close()
+        self._renderer = self._head_renderer = None
+        self._renderer_factory = None
 
     def render_third_person(self, show_balance: bool = True) -> RgbImage | None:
         if self._renderer is None:
@@ -359,6 +373,23 @@ class SimulationSession:
                 add_pointing_ray(scene, shoulder, hand)
 
         return self._renderer.render(self._sim.data, self._camera, decorate)
+
+    def render_first_person(self, full_size: bool = False) -> RgbImage | None:
+        """What the robot's head camera sees: no debug markers, nothing added.
+
+        ``head_camera`` sets the image size; ``full_size`` renders at the
+        main viewer's size instead (same vertical field of view).
+        """
+        if full_size:
+            if self._renderer is None:
+                return None
+            return self._renderer.render(self._sim.data, self._head_camera)
+        if self._head_renderer is None:
+            if self._renderer_factory is None:
+                return None
+            head = self._config.head_camera
+            self._head_renderer = self._renderer_factory(self._model, head.width, head.height)
+        return self._head_renderer.render(self._sim.data, self._head_camera)
 
     def pointing_rays(self) -> list[tuple[np.ndarray, np.ndarray]]:
         """World (shoulder, hand) of each robot arm whose operator arm is pointing."""

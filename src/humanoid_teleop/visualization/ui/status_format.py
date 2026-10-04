@@ -9,6 +9,7 @@ import numpy as np
 
 from humanoid_teleop.app.session import SessionStatus
 from humanoid_teleop.common.math import FloatArray
+from humanoid_teleop.common.types import FootState
 from humanoid_teleop.control.balance import BalanceStatus
 
 GOOD, WARN, BAD, NEUTRAL = "#2a2", "#d90", "#d33", ""
@@ -28,6 +29,11 @@ class Row:
     title: str
     text: str
     color: str = NEUTRAL
+
+
+def _foot(foot: FootState) -> str:
+    """The load a foot carries, or 'swing' when it is off the floor."""
+    return f"{foot.normal_force:.0f} N" if foot.in_contact else "swing"
 
 
 def _mm(value: float) -> str:
@@ -52,7 +58,7 @@ def status_rows(status: SessionStatus) -> list[Row]:
         Row(
             "feet",
             "Feet L / R",
-            f"{left.normal_force:4.0f} / {right.normal_force:4.0f} N",
+            f"{_foot(left)} / {_foot(right)}",
             GOOD if left.in_contact and right.in_contact else WARN,
         ),
         Row(
@@ -116,7 +122,7 @@ def walking_rows(status: SessionStatus) -> list[Row]:
     walk = status.walking
     source = status.drive_source
     if walk is None:
-        phase = "standing" if source == "none" else f"starting ({source})"
+        phase = "standing" if source == "none" else f"standing ({source})"
         return [
             Row("walk_phase", "Walking", phase),
             Row("walk_cmd", "Walk cmd", "—"),

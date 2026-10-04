@@ -29,7 +29,7 @@ def config() -> AppConfig:
 @pytest.fixture(scope="session")
 def world_model(config: AppConfig) -> mujoco.MjModel:
     """Compiled once per test session; tests must not modify it."""
-    return build_world(config.simulation, config.scene, config.viewer)
+    return build_world(config.simulation, config.scene, config.viewer, config.head_camera)
 
 
 @pytest.fixture

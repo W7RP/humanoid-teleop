@@ -93,6 +93,9 @@ def test_integer_is_accepted_for_float(tmp_path: Path) -> None:
         ("locomotion", "early_touchdown", 1.0),
         ("locomotion", "min_step_width", 0.3),  # wider than step_width
         ("locomotion", "upper_smoothing", 0.0),
+        ("viewer", "view", "sideways"),
+        ("head_camera", "fovy_deg", 0.0),
+        ("head_camera", "width", 0),
     ],
 )
 def test_invalid_values_are_rejected(tmp_path: Path, section: str, key: str, value: object) -> None:
@@ -125,4 +128,15 @@ def test_rule_list_items_are_validated(tmp_path: Path) -> None:
     raw = _default_raw()
     raw["control"]["posture_gains"].append({"match": "elbow", "kp": "stiff", "kd": 1.0})
     with pytest.raises(ConfigError, match=r"posture_gains\[6\]"):
+        load_config(_write(tmp_path, raw))
+
+
+def test_props_need_the_right_number_of_sizes_and_unique_names(tmp_path: Path) -> None:
+    raw = _default_raw()
+    raw["scene"]["props"][0]["size"] = [0.1, 0.2]  # a box takes three
+    with pytest.raises(ConfigError, match="box takes 3"):
+        load_config(_write(tmp_path, raw))
+    raw = _default_raw()
+    raw["scene"]["props"][1]["name"] = raw["scene"]["props"][0]["name"]
+    with pytest.raises(ConfigError, match="unique"):
         load_config(_write(tmp_path, raw))

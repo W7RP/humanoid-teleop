@@ -185,10 +185,22 @@ scene:
   # own 0.6 on the feet). Rubber on a hard floor: ~0.8-1.0. At 0.6 the feet
   # spun on the floor under the arm swing of an operator running in place.
   floor_friction: 1.0
+  # Static props to look at through the head camera and to walk into. The
+  # robot starts at the origin facing +x; the corridor ahead stays clear.
+  # Feet sense the floor only: props are obstacles, not terrain.
+  props:
+    - {name: table, shape: box, size: [0.45, 0.3, 0.375], position: [2.6, 1.3, 0.375], yaw_deg: 10.0, rgba: [0.55, 0.4, 0.25, 1.0]}
+    - {name: crate, shape: box, size: [0.12, 0.12, 0.12], position: [2.5, 1.2, 0.87], yaw_deg: 30.0, rgba: [0.85, 0.25, 0.2, 1.0]}
+    - {name: bin, shape: cylinder, size: [0.2, 0.3], position: [2.2, -1.2, 0.3], yaw_deg: 0.0, rgba: [0.2, 0.45, 0.8, 1.0]}
+    - {name: post, shape: cylinder, size: [0.06, 0.9], position: [4.0, -1.5, 0.9], yaw_deg: 0.0, rgba: [0.95, 0.75, 0.15, 1.0]}
+    - {name: ball, shape: sphere, size: [0.15], position: [3.2, 2.2, 0.15], yaw_deg: 0.0, rgba: [0.25, 0.7, 0.35, 1.0]}
 
 viewer:
   width: 1280
   height: 720
+  # third: the robot from outside; first: through its head camera; split:
+  # third person above, operator video and robot POV side by side below.
+  view: split
   # The G1's visual meshes have ~393k triangles, drawn again for each of these.
   # Measured per frame under WSLg (D3D12): both on 53 ms, both off 17 ms.
   shadows: false
@@ -197,6 +209,20 @@ viewer:
   # Upper bound on physics steps per UI frame, so a stalled UI cannot
   # trigger an unbounded catch-up burst (0.1 s of sim time at 2 ms steps).
   max_steps_per_frame: 50
+
+# The robot's first-person view. The G1 has no neck: the head is part of
+# the torso, so the camera turns with the waist (and with LOOK). The real
+# robot carries a depth camera in the face; this sits just in front of it.
+head_camera:
+  body: torso_link
+  position: [0.085, 0.0, 0.40]   # m in the torso frame: face front, eye height
+  pitch_deg: 25.0           # looks down: reaching hands and the floor from ~0.9 m
+  fovy_deg: 60.0
+  width: 640
+  height: 400
+  # A camera's rate, not the UI's: each POV frame is another full scene draw.
+  # Redrawn every 60 Hz tick, split view walked at 0.65x real time.
+  frame_rate: 30.0
 
 third_person_camera:
   body: pelvis              # body the camera tracks
