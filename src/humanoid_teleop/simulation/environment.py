@@ -57,8 +57,13 @@ def build_world_spec(
     )
     material.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "floor_grid"
 
+    # MuJoCo takes a contact's friction from the geom with the higher priority.
+    # The G1's foot spheres carry priority 1 (friction 0.6), so the floor must
+    # outrank them for the configured friction to govern foot contacts.
+    robot_priority = max((geom.priority for geom in spec.geoms), default=0)
     spec.worldbody.add_geom(
         name=FLOOR_GEOM,
+        priority=robot_priority + 1,
         type=mujoco.mjtGeom.mjGEOM_PLANE,
         size=[scene.floor_size, scene.floor_size, _FLOOR_GRID_SPACING],
         material="floor_grid",

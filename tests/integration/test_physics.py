@@ -79,7 +79,8 @@ def test_passive_robot_falls_and_comes_to_rest_on_the_floor(
     """fall_test: zero torque from the standing pose must end lying on the ground."""
     sim.step(_seconds(sim, 3.0))
     assert sim.is_fallen()
-    sim.step(_seconds(sim, 2.0))
+    # With grippy feet it kneels first and topples over around 5 s.
+    sim.step(_seconds(sim, 5.0))
     state = sim.state()
     # Collapsed onto the floor, not through it (how it lands varies with the model).
     assert 0.05 < state.base_position[2] < config.simulation.fall_height_threshold
