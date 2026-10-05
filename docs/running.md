@@ -30,7 +30,8 @@ All commands take `--config path/to/config.yaml` (default
 | `uv run python -m humanoid_teleop headless --duration 10 [--teleop SOURCE]` | No graphics: runs as fast as possible and logs height, tilt, ground force, balance status, stability margin and, with teleop, the hand errors. The pose source is stepped in simulated time, so runs are reproducible |
 | `uv run python -m humanoid_teleop.experiments.intent_accuracy` | Intent recognition accuracy on a labelled scripted operator, at several noise levels (a few seconds) |
 | `uv run python -m humanoid_teleop.experiments.teleop_tracking` | Hand-tracking accuracy of upper-body teleoperation per synthetic motion (about 20 s) |
-| `uv run python -m humanoid_teleop.experiments.walking_envelope [--no-envelope]` | Walking survival and velocity tracking for 19 commands and synthetic operators, 60 s each, in parallel (about 1 min on 16+ cores) |
+| `uv run python -m humanoid_teleop.experiments.estimation_accuracy` | Estimated state against ground truth, closed loop, at sensor noise 0×/1×/3× (about 30 s on 16+ cores) |
+| `uv run python -m humanoid_teleop.experiments.walking_envelope [--no-envelope] [--state-source ground_truth]` | Walking survival and velocity tracking for 19 commands and synthetic operators, 60 s each, in parallel (about 1 min on 16+ cores) |
 | `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png [--view first]` | Simulates to the given time and saves the third-person view, or with `--view first` the robot's head camera |
 | `uv run python -m humanoid_teleop info` | Prints the robot's joints, ranges and torque limits |
 | `uv run python -m humanoid_teleop.experiments.push_recovery` | Push-recovery experiment (about 1 min). Add `--output outputs/push.csv` to save the table |
@@ -72,6 +73,12 @@ The robot starts in the standing posture under the controller named by
   when clamped to the envelope) and the step count. Walking needs the
   `balance` controller. The 3D view draws the committed footholds in grey
   and the swing foot's target in yellow.
+- **Controllers see** chooses what the controllers are given: the state
+  estimated from the simulated sensors (default) or the simulator's ground
+  truth. **Sensor noise** scales every sensor noise and bias term (0× to 10×).
+  The **Estimation** tab beside Robot status compares the estimate with the
+  truth: tilt and heading error, position drift, COM velocity error, contact
+  flags, the learned gyro bias and raw sensor readings.
 - **Balance** reads STABLE, RECOVERING, FALLING (the capture point has left the
   support polygon, so the robot can't recover without stepping), FALLEN, or
   WALKING. While walking, the COM and DCM errors are against the gait's

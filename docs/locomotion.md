@@ -207,8 +207,12 @@ swing leg catching up with where the pelvis really is).
   swing.
 - **Flat ground only.** No terrain, stairs or obstacle avoidance. The
   footstep planner places feet; it does not choose where.
-- **Ground truth.** Like every controller so far, walking reads the
-  simulator's state (contacts, COM, velocities) until Milestone 8.
-- **Speed.** Headless, walking runs at 2.4× real time, with leg IK at about
-  40 % of the controller's time. The sandbox walks at 0.7–0.9× real time on
+- **Measured on ground truth.** The tables above come from Milestone 6, when
+  controllers read the simulator's state (`--state-source ground_truth`
+  reproduces them). On the sensor-based estimate (Milestone 8), 18 of the 19
+  envelope cases survive 60 s, and walking while turning is the weak axis; see
+  [estimation.md](estimation.md).
+- **Speed.** Headless, walking ran at 2.4× real time on ground truth (1.8×
+  with the estimator since Milestone 8), with leg IK at about 40 % of the
+  controller's time. The sandbox walks at 0.7–0.9× real time on
   WSLg, where rendering costs most.

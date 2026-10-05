@@ -31,13 +31,17 @@ Planned package layout (packages are created when their milestone starts):
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestones 1–7)
+## What exists (Milestones 1–8)
 
 ```text
 __main__.py (CLI)            experiments/push_recovery.py
    │                                  │
    ▼                                  ▼
 app/application.py ──► app/session.py ──► app/control_loop.py ──► control/controller.py
+   │                      │                     │ sense
+   │                      │                     ▼
+   │                      │      app/state_provider.py ──► simulation/sensors.py
+   │                      │                            └──► estimation/state_estimator.py ──► estimation/ekf.py
    │                      │   │   │                                   │
    │                      │   │   └──► app/realtime.py                ├──► control/balance.py ──► control/support.py
    │                      │   └──► visualization/cameras.py           ├──► control/joint_controller.py
@@ -87,6 +91,10 @@ visualization/ui/pose_window.py ──► ui/skeleton_view.py, ui/pose_format.py
   recognition lives here and runs inside the perception pipeline; its output,
   the `LocomotionCommand`, is a `common` type, so the walking controller
   takes it without importing the motion layer.
+- `estimation` depends on `common`, `kinematics` and the `SensorReadings`
+  type. It turns sensor readings into a `RobotState`, the same type the
+  simulator produces, so controllers can't tell which they were given.
+  `simulation/sensors.py` is the only place sensor data is read from MuJoCo.
 - `control` depends on `common` and `kinematics`. Controllers take a
   `RobotState` (and optionally a `TeleopCommand` and a `LocomotionCommand`)
   and return torques. They never touch the simulation, so in Milestone 8 the
@@ -122,7 +130,9 @@ Qt timer (60 Hz) ─► MainWindow._on_tick(wall_dt)
                             ├─ RealTimeStepper.steps_for(wall_dt) ─► n   (n ≤ max_steps_per_frame)
                             └─ ControlLoop.run(n): repeat n times
                                   every control period (500 Hz = every step):
-                                      state = sim.state()
+                                      readings = sensors.read()  (noise, biases)
+                                      estimate = estimator.update(readings)
+                                      state = estimate, or sim.state() (state_source)
                                       output = controller.compute(state, teleop, locomotion)  ─► torques, balance, walking
                                       sim.set_joint_torques(output.torques)
                                       session monitor: fall / status transitions, recovery timing

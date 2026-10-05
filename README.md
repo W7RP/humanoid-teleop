@@ -60,6 +60,10 @@ teleports the robot into a pose.
   foothold by the predicted capture-point error, and drives the legs with IK
   plus contact-consistent torques. The operator's gait or the keyboard
   drives it. See [docs/locomotion.md](docs/locomotion.md).
+- **Sensors and estimation:** noisy joint encoders, the pelvis IMU and foot
+  force sensors, and an error-state EKF that rebuilds the robot's state
+  from them. The controllers run on that estimate rather than on the
+  simulator's state. See [docs/estimation.md](docs/estimation.md).
 - **Views:** a third-person observer camera, and a camera in the robot's
   head that shows what it sees, side by side with the operator's video in
   split view. See [docs/views.md](docs/views.md).
@@ -83,9 +87,39 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | 5 | Intent layer: look, point, reach, crouch, turn, walk, run | **done** |
 | 6 | Locomotion: gait detection, footsteps, walking controller | **done** |
 | 7 | Robot first-person and split views | **done** |
-| 8 | Simulated sensors and state estimation | next |
-| 9 | Deterministic recording and replay | |
+| 8 | Simulated sensors and state estimation | **done** |
+| 9 | Deterministic recording and replay | next |
 | 10 | Robustness experiments: latency, noise, dropouts | |
+
+## What Milestone 8 showed
+
+![Walking in place on the estimate; the Estimation tab compares it with ground truth](docs/images/estimation_tab.png)
+
+The robot no longer reads the simulator's state. It has noisy joint
+encoders, the G1's pelvis IMU with drifting gyro biases, and foot force
+sensors. An extended Kalman filter rebuilds its state from them, and the
+balance and walking controllers run on that estimate unchanged. Standing,
+the estimate is within 0.12° of tilt, 1 mm of position and 4 mm/s of
+velocity. Walking 2–3 m, it drifts up to 9 cm and stays within 0.2° of
+tilt. On the 22 hard walking cases of Milestone 6 it survives 20, against 22
+on ground truth. Both losses involve turning.
+
+Almost every first version failed instructively:
+
+- **Walking looked like tilt.** A filter that trusts the accelerometer for
+  "down" reads the robot's own acceleration as leaning, and the robot leaned
+  to match: 3–5° off, then over. The EKF sees tilt through the legs instead.
+  A wrong tilt puts a planted foot, 0.7 m below, in the wrong place.
+- **The gyro bias came out with the wrong sign.** Walking barely reveals the
+  yaw-rate bias, so the filter blamed foot slip on it, and the heading
+  drifted half a degree per second. Learning it while standing still fixed
+  that. Learning all three axes that way didn't: the robot slowly tipping
+  over looked like a pitch bias, and the filter let it tip further.
+- **The IMU is 9 cm from the pelvis's origin.** Mixing its acceleration with
+  leg odometry of the origin cost 3 cm/s of velocity error. That's enough to
+  matter to a capture-point controller.
+- **Isolating each piece found the faults.** Ground truth with one estimated
+  quantity swapped in at a time showed which one broke walking, every time.
 
 ## What Milestone 7 showed
 
@@ -338,14 +372,16 @@ notes (including WSL and ROS environment quirks) are in
 - Walking is slow (0.25 m/s at most), fixed in cadence and flat-footed, on
   flat ground. Turning allows only slow forward walking. Big asymmetric arm
   poses while walking can tip the robot over.
-- Controllers read ground-truth state from the simulator until the sensor and
-  estimation milestone.
+- Controllers run on an estimate from simulated sensors, which drifts in
+  heading and position as the feet slip. It assumes flat ground at z = 0.
+  Walking while turning is less robust on it than on ground truth, and walking
+  fails at 3× sensor noise.
 - The motor model is a linear torque-speed curve with an assumed knee. There
   are no current dynamics or gearbox friction.
 - The 29-DOF G1 has rigid hands, and its feet touch the ground through eight
   contact points.
-- The pure-Python control loop runs at about 3× real time headless when
-  standing and 2.4× when walking. In split view the sandbox draws two views
+- The pure-Python control loop, estimator included, runs at about 1.8× real
+  time headless. In split view the sandbox draws two views
   per frame and walks at about 0.88× real time on WSLg.
 - The head camera is colour only, with no noise or depth, and turns only
   with the waist (no neck).

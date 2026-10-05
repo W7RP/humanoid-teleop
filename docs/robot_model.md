@@ -96,4 +96,4 @@ they bound how realistic the results can be:
   only with the waist (yaw ±60° as configured, pitch and roll ±0.52 rad).
 - **IMU noise attributes are not used.** The upstream XML declares gyro and
   accelerometer sensors with `noise` values, but MuJoCo does not apply them.
-  The sensor layer (Milestone 8) adds noise explicitly.
+  The sensor layer adds its own noise and biases ([estimation.md](estimation.md)).

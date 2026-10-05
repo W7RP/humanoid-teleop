@@ -190,9 +190,9 @@ lowers the pelvis from 0.777 to 0.613 m and stays STABLE throughout.
   `balance`, 3.6 cm in `posture`. (The arms have gravity compensation since
   Milestone 4, and walking uses contact-consistent gravity torques for every
   joint.)
-- **Ground truth in the loop.** COM, COM velocity and foot forces come straight
-  from the simulator. Milestone 8 replaces them with estimates from simulated
-  sensors.
+- **State from the estimator.** Since Milestone 8, controllers are given
+  the state estimated from simulated sensors by default; ground truth is one
+  switch away (`estimation.state_source`). See [estimation.md](estimation.md).
 - **Python speed.** With the control layer in pure Python, the full stack runs
   at about 3× real time headless. Most of that time is small-array NumPy
   overhead in the polygon geometry, not physics.

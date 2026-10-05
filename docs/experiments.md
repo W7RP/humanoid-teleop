@@ -70,10 +70,31 @@ These thresholds back the scenario tests in
 `tests/integration/test_balance_scenarios.py`. The tests push about 10 N inside
 the measured limits on each side.
 
+## Estimation accuracy (Milestone 8)
+
+**Question:** how close is the state rebuilt from noisy sensors to the truth,
+and do the controllers still work on it?
+
+**Method** (`python -m humanoid_teleop.experiments.estimation_accuracy`):
+eight cases (standing, a push, walking in four directions, turning, walking
+while turning) of 22 s, each starting with 2 s of standing. The controllers
+run on the estimate, at sensor noise 0×, 1× and 3×; the same cases on
+ground truth are the reference. Errors are sampled every 50 ms.
+
+**Results** (details in [estimation.md](estimation.md#accuracy)): at 1×,
+tilt stays within 0.1–0.2° RMS, heading within 2.2°, and drift within 9 cm
+after 2–3 m of walking. The COM velocity, which feeds the capture point, is
+within 1–4 cm/s. Seven of the eight cases survive; walking while turning
+falls at 9 s. Perfect sensors change little. At 3× noise, contact flags
+flicker and every walking case falls.
+
 ## Walking envelope (Milestone 6)
 
 **Question:** which walking commands does the robot execute without falling,
 and how closely does it track them?
+
+Measured on ground truth (`--state-source ground_truth`); on the estimate, 18
+of the 19 cases survive.
 
 **Method** (`python -m humanoid_teleop.experiments.walking_envelope`): 19
 cases of 60 s each, run in parallel. Fourteen are fixed commands (as the
