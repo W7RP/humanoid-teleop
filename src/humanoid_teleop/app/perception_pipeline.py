@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from humanoid_teleop.common.config import AppConfig, FilterKind
@@ -51,6 +52,10 @@ class PerceptionResult:
         return self.sample.pose
 
 
+# Receives each raw frame and the filter kind it is about to go through.
+FrameSink = Callable[[PoseFrame, FilterKind], None]
+
+
 class PerceptionPipeline:
     def __init__(self, source: PoseSource, config: AppConfig, filter_kind: FilterKind) -> None:
         self._source = source
@@ -58,9 +63,8 @@ class PerceptionPipeline:
         self._filter_kind = filter_kind
         self._filter = self._make_filter(filter_kind)
         self._skeleton: HumanSkeleton | None = None
-        self._intent = IntentRecognizer(
-            config.intent, config.gait, config.perception.landmark_confidence_threshold
-        )
+        self._intent = self._make_intent()
+        self._sink: FrameSink | None = None
 
     @property
     def source(self) -> PoseSource:
@@ -74,6 +78,15 @@ class PerceptionPipeline:
         self._filter_kind = kind
         self._filter = self._make_filter(kind)
 
+    def restart(self, sink: FrameSink | None) -> None:
+        """Forget all history (filter, skeleton, intent) and hand every raw frame
+        from now on to ``sink`` with the filter it went through. A recording
+        starts here, so a replay can rebuild the same outputs from its frames."""
+        self._filter = self._make_filter(self._filter_kind)
+        self._skeleton = None
+        self._intent = self._make_intent()
+        self._sink = sink
+
     def recenter(self) -> None:
         """Re-learn the operator's neutral spot (strafe reference)."""
         self._intent.recenter()
@@ -83,6 +96,8 @@ class PerceptionPipeline:
         sample = self._source.next()
         if sample is None:
             return None
+        if self._sink is not None:
+            self._sink(sample.pose, self._filter_kind)
         filtered = self._filter.update(sample.pose)
         self._skeleton = build_skeleton(
             filtered,
@@ -103,6 +118,10 @@ class PerceptionPipeline:
 
     def close(self) -> None:
         self._source.close()
+
+    def _make_intent(self) -> IntentRecognizer:
+        c = self._config
+        return IntentRecognizer(c.intent, c.gait, c.perception.landmark_confidence_threshold)
 
     def _make_filter(self, kind: FilterKind) -> PoseFilter:
         threshold = self._config.perception.landmark_confidence_threshold

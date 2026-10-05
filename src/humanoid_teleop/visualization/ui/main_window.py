@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QKeyEvent, QPixmap
@@ -27,9 +29,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from humanoid_teleop.app.replay_session import Replay
 from humanoid_teleop.app.session import PushDirection, SessionStatus, SimulationSession
 from humanoid_teleop.common.config import CONTROL_MODES, DisturbanceConfig, ViewMode
 from humanoid_teleop.common.math import yaw_angle
+from humanoid_teleop.recording.recorder import SessionRecorder
 from humanoid_teleop.visualization.cameras import RgbImage
 from humanoid_teleop.visualization.pose_overlay import blank_canvas, draw_pose
 from humanoid_teleop.visualization.ui.balance_view import BalanceView
@@ -61,23 +65,52 @@ class MainWindow(QMainWindow):
         *,
         view: ViewMode = "split",
         pov_frame_rate: float = 30.0,
+        new_recording: Callable[[], Path] | None = None,
+        replay: Replay | None = None,
     ) -> None:
+        """``new_recording`` names the directory for the next saved recording
+        (no Record button without it); ``replay`` puts the window in playback mode."""
         super().__init__()
         self._session = session
         self._disturbance = disturbance
         self._pose_threshold = pose_threshold
         self._view: ViewMode = view
+        self._new_recording = new_recording
+        self._replay = replay
         self._pov_period = 1.0 / pov_frame_rate
         self._last_pov = -math.inf
         self._has_operator = session.status().teleop is not None
         self.setWindowTitle("Humanoid Teleop")
 
+        self._held_keys: frozenset[str] = frozenset()
+        root = QVBoxLayout()
+        root.addLayout(self._build_run_controls())
+        root.addLayout(self._build_disturbance_controls())
+        body = QHBoxLayout()
+        body.addLayout(self._build_views(), 1)
+        body.addWidget(self._build_side_panel())
+        root.addLayout(body, 1)
+        container = QWidget()
+        container.setLayout(root)
+        self.setCentralWidget(container)
+        self.resize(1320, 820)
+        self._apply_view()
+        if self._replay is not None:
+            self._lock_for_replay()
+        self._viewport.setFocus()
+
+        self._last_tick = time.perf_counter()
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.timeout.connect(self._on_tick)
+        self._timer.start(round(1000.0 / frame_rate))
+        self._refresh()
+
+    def _build_views(self) -> QVBoxLayout:
         self._viewport = _image_label("viewport", "rendering unavailable", 640, 360)
         # Drive keys reach the window from the viewport; a focused combo box
         # would eat letters for its own search.
         self._viewport.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self._held_keys: frozenset[str] = frozenset()
-
         # Below the main view, as the operator would arrange it: themselves on
         # the left, what the robot sees on the right.
         self._operator = _image_label("operatorView", "operator video", 320, 200)
@@ -95,27 +128,7 @@ class MainWindow(QMainWindow):
         views = QVBoxLayout()
         views.addWidget(self._viewport, 3)
         views.addWidget(self._lower_row, 2)
-
-        root = QVBoxLayout()
-        root.addLayout(self._build_run_controls())
-        root.addLayout(self._build_disturbance_controls())
-        body = QHBoxLayout()
-        body.addLayout(views, 1)
-        body.addWidget(self._build_side_panel())
-        root.addLayout(body, 1)
-        container = QWidget()
-        container.setLayout(root)
-        self.setCentralWidget(container)
-        self.resize(1320, 820)
-        self._apply_view()
-        self._viewport.setFocus()
-
-        self._last_tick = time.perf_counter()
-        self._timer = QTimer(self)
-        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self._timer.timeout.connect(self._on_tick)
-        self._timer.start(round(1000.0 / frame_rate))
-        self._refresh()
+        return views
 
     def _build_side_panel(self) -> QWidget:
         self._status_form = QFormLayout()
@@ -176,6 +189,7 @@ class MainWindow(QMainWindow):
         controls = QHBoxLayout()
         controls.addWidget(self._run_button)
         controls.addWidget(reset_button)
+        controls.addWidget(self._build_record_button())
         controls.addWidget(QLabel("Speed"))
         controls.addWidget(self._speed)
         controls.addSpacing(16)
@@ -187,6 +201,8 @@ class MainWindow(QMainWindow):
         controls.addSpacing(16)
         controls.addWidget(QLabel("View (V)"))
         controls.addWidget(self._view_combo)
+        controls.addSpacing(16)
+        controls.addWidget(self._recording_label)
         controls.addStretch(1)
         drive_help = QLabel(DRIVE_HELP)
         drive_help.setStyleSheet("color: #888;")
@@ -282,6 +298,8 @@ class MainWindow(QMainWindow):
 
     def _drive_key(self, event: QKeyEvent, pressed: bool) -> bool:
         key = event.text().upper()
+        if self._replay is not None and key in DRIVE_KEYS:
+            return True  # a replay drives itself
         if key == "V":
             if pressed and not event.isAutoRepeat():
                 self.set_view(next_view(self._view))
@@ -305,6 +323,7 @@ class MainWindow(QMainWindow):
             self._session.drive(None)
 
     def _on_tick(self) -> None:
+        self._show_replay_progress()
         now = time.perf_counter()
         self._session.tick(now - self._last_tick)
         self._last_tick = now
@@ -375,8 +394,69 @@ class MainWindow(QMainWindow):
         label.setText(row.text)
         label.setStyleSheet(f"color: {row.color};" if row.color else "")
 
+    def _build_record_button(self) -> QPushButton:
+        self._record_button = QPushButton("Record")
+        self._record_button.setObjectName("recordButton")
+        self._record_button.setCheckable(True)
+        self._record_button.setChecked(self._session.recording)
+        self._record_button.setVisible(self._new_recording is not None)
+        self._record_button.toggled.connect(self._record_toggled)
+        self._recording_label = QLabel(self._recording_text())
+        self._recording_label.setObjectName("recordingLabel")
+        return self._record_button
+
+    def _record_toggled(self, recording: bool) -> None:
+        if recording and not self._session.recording:
+            self._session.start_recording(SessionRecorder())  # resets the robot
+            self._recording_label.setText(self._recording_text())
+        elif not recording and self._session.recording:
+            self._save_recording()
+
+    def _save_recording(self) -> None:
+        assert self._new_recording is not None
+        path = self._session.stop_recording(self._new_recording())
+        self._recording_label.setText(f"saved {path.name}")
+        self._recording_label.setToolTip(str(path))
+
+    def _recording_text(self) -> str:
+        if self._replay is not None:
+            r = self._replay
+            return f"replay {r.recording.directory.name}: {self._session.step}/{r.recording.steps}"
+        return "recording" if self._session.recording else ""
+
+    def _lock_for_replay(self) -> None:
+        """Nothing may change a replay but its recording."""
+        for widget in (
+            self._mode,
+            self._teleop,
+            self._direction,
+            self._source,
+            self._noise,
+            self._record_button,
+            *self.findChildren(QPushButton, "resetButton"),
+            *self.findChildren(QPushButton, "pushSmall"),
+            *self.findChildren(QPushButton, "pushLarge"),
+        ):
+            widget.setEnabled(False)
+
+    def _show_replay_progress(self) -> None:
+        if self._replay is None:
+            return
+        text = self._recording_text()
+        if self._replay.finished:
+            match = self._replay.comparison()
+            text += (
+                " (identical)"
+                if match.exact
+                else f" (differs from step {match.first_divergence_step})"
+            )
+            self._run_button.setText("Start")
+        self._recording_label.setText(text)
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt override)
         self._timer.stop()
+        if self._session.recording and self._new_recording is not None:
+            self._save_recording()
         self._session.close()
         super().closeEvent(event)
 

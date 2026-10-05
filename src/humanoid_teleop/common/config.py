@@ -117,6 +117,14 @@ FilterKind = Literal["none", "exponential", "one_euro"]
 FILTER_KINDS: tuple[FilterKind, ...] = typing.get_args(FilterKind)
 
 
+def as_state_source(value: str) -> StateSource:
+    """Validate a state source name coming from outside the config."""
+    for source in STATE_SOURCES:
+        if source == value:
+            return source
+    raise ConfigError(f"unknown state source {value!r}; choose from {list(STATE_SOURCES)}")
+
+
 def as_filter_kind(value: str) -> FilterKind:
     """Validate a filter name coming from outside the config (CLI, UI)."""
     for kind in FILTER_KINDS:
@@ -350,6 +358,12 @@ class ViewerConfig:
 
 
 @dataclass(frozen=True)
+class RecordingConfig:
+    directory: Path  # where new recordings are written
+    telemetry_rate_hz: float  # robot state samples per second, for checking a replay
+
+
+@dataclass(frozen=True)
 class SensorConfig:
     """Simulated sensors: what a real robot's software would get to read."""
 
@@ -437,6 +451,7 @@ class AppConfig:
     head_camera: HeadCameraConfig
     sensors: SensorConfig
     estimation: EstimationConfig
+    recording: RecordingConfig
     logging: LoggingConfig
 
 
@@ -453,9 +468,31 @@ def load_config(path: Path | None = None) -> AppConfig:
         raise ConfigError(f"config file not found: {config_path}") from exc
     except yaml.YAMLError as exc:
         raise ConfigError(f"invalid YAML in {config_path}: {exc}") from exc
-    config = _build(AppConfig, raw, "", config_path.parent)
+    return config_from_dict(raw, config_path.parent)
+
+
+def config_from_dict(raw: object, base_dir: Path) -> AppConfig:
+    """Build and validate a config from parsed data; relative paths resolve against ``base_dir``."""
+    config = _build(AppConfig, raw, "", base_dir)
     _validate(config)
     return config
+
+
+def config_to_dict(config: AppConfig) -> dict[str, Any]:
+    """Plain data (paths as strings, tuples as lists) that ``config_from_dict`` reads back."""
+
+    def plain(value: object) -> object:
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            return {f.name: plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
+        if isinstance(value, tuple | list):
+            return [plain(item) for item in value]
+        if isinstance(value, Path):
+            return str(value)
+        return value
+
+    result = plain(config)
+    assert isinstance(result, dict)
+    return result
 
 
 def _validate_estimation(sensors: SensorConfig, estimation: EstimationConfig) -> None:
@@ -535,6 +572,8 @@ def _validate(config: AppConfig) -> None:
     _validate_views(config)
     _validate_scene(config.scene)
     _validate_estimation(config.sensors, config.estimation)
+    if config.recording.telemetry_rate_hz <= 0.0:
+        raise ConfigError("recording.telemetry_rate_hz must be positive")
     if not 0.0 <= config.robot.torque_speed_knee_fraction < 1.0:
         raise ConfigError("robot.torque_speed_knee_fraction must be in [0, 1)")
     if any(rule.value <= 0.0 for rule in config.robot.velocity_limits):

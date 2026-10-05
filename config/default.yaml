@@ -262,6 +262,11 @@ estimation:
     # bias of 0.02 and the standing tilt error quadrupled.
     still_rate_gate: 0.02   # rad/s
 
+# Session recording and replay (Milestone 9).
+recording:
+  directory: ../recordings  # relative to this file; ignored by git
+  telemetry_rate_hz: 50.0   # robot state samples, to check a replay against
+
 # The robot's first-person view. The G1 has no neck: the head is part of
 # the torso, so the camera turns with the waist (and with LOOK). The real
 # robot carries a depth camera in the face; this sits just in front of it.

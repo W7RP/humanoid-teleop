@@ -7,6 +7,7 @@ import math
 import signal
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import mujoco
@@ -14,12 +15,14 @@ import mujoco.viewer
 
 from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
 from humanoid_teleop.app.perception_runner import PerceptionRunner
+from humanoid_teleop.app.replay_session import open_replay
 from humanoid_teleop.app.session import SessionStatus, SimulationSession
 from humanoid_teleop.app.teleop_input import SimClockTeleopInput, ThreadedTeleopInput
 from humanoid_teleop.common.config import AppConfig, FilterKind
 from humanoid_teleop.common.errors import RenderingUnavailableError
 from humanoid_teleop.common.logging import fields
 from humanoid_teleop.perception.pose_estimator import fetch_model
+from humanoid_teleop.recording.recorder import SessionRecorder
 from humanoid_teleop.visualization.cameras import OffscreenRenderer, RendererFactory
 
 log = logging.getLogger(__name__)
@@ -33,8 +36,22 @@ def _renderer_factory(config: AppConfig) -> RendererFactory:
     return make
 
 
-def run_sandbox(config: AppConfig, teleop: str | None = None) -> int:
-    """Interactive PySide6 window, optionally teleoperated from a pose source."""
+def new_recording_path(config: AppConfig) -> Path:
+    """A fresh directory name under ``recording.directory``, from the UTC time."""
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    path = config.recording.directory / stamp
+    suffix = 1
+    while path.exists():
+        suffix += 1
+        path = config.recording.directory / f"{stamp}-{suffix}"
+    return path
+
+
+def run_sandbox(config: AppConfig, teleop: str | None = None, record: bool = False) -> int:
+    """Interactive PySide6 window, optionally teleoperated from a pose source.
+
+    ``record``: record from the start; the recording is saved when the window closes.
+    """
     # Imported here so headless commands never load Qt.
     from PySide6.QtWidgets import QApplication
 
@@ -55,6 +72,8 @@ def run_sandbox(config: AppConfig, teleop: str | None = None) -> int:
         runner = PerceptionRunner(pipeline)
         runner.start()
         session.attach_teleop(ThreadedTeleopInput(runner, pipeline.source.description))
+    if record:
+        session.start_recording(SessionRecorder())
     window = MainWindow(
         session,
         config.viewer.frame_rate,
@@ -62,23 +81,77 @@ def run_sandbox(config: AppConfig, teleop: str | None = None) -> int:
         config.perception.landmark_confidence_threshold,
         view=config.viewer.view,
         pov_frame_rate=config.head_camera.frame_rate,
+        new_recording=lambda: new_recording_path(config),
+    )
+    window.show()
+    return app.exec()
+
+
+def run_replay(
+    config: AppConfig, directory: Path, headless: bool, allow_model_mismatch: bool = False
+) -> int:
+    """Play a recording back. Headless: as fast as possible, then check it
+    against the recorded telemetry (exit 1 unless identical). Otherwise in the
+    sandbox window, in real time, with the controls that would change it disabled."""
+    if headless:
+        replay = open_replay(directory, allow_model_mismatch=allow_model_mismatch)
+        started = time.perf_counter()
+        replay.run_to_end()
+        result = replay.comparison()
+        replay.session.close()
+        log.info(
+            "replay finished",
+            extra=fields(
+                steps=replay.recording.steps,
+                wall_s=time.perf_counter() - started,
+                exact=result.exact,
+                max_qpos_error=result.max_position_error,
+                first_divergence_step=result.first_divergence_step,
+            ),
+        )
+        return 0 if result.exact else 1
+
+    from PySide6.QtWidgets import QApplication
+
+    from humanoid_teleop.visualization.ui.main_window import MainWindow
+
+    app = QApplication(sys.argv[:1])
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    replay = open_replay(
+        directory, _renderer_factory(config), allow_model_mismatch=allow_model_mismatch
+    )
+    replay.session.step_limit = replay.recording.steps
+    window = MainWindow(
+        replay.session,
+        config.viewer.frame_rate,
+        config.disturbance,
+        config.perception.landmark_confidence_threshold,
+        view=config.viewer.view,
+        pov_frame_rate=config.head_camera.frame_rate,
+        replay=replay,
     )
     window.show()
     return app.exec()
 
 
 def run_headless(
-    config: AppConfig, duration: float, report_interval: float, teleop: str | None = None
+    config: AppConfig,
+    duration: float,
+    report_interval: float,
+    teleop: str | None = None,
+    record: bool = False,
 ) -> int:
     """Run the configured controller as fast as possible and log status periodically.
 
     With ``teleop``, the pose source is stepped in simulated time, so the run
-    is deterministic whatever the CPU speed.
+    is deterministic whatever the CPU speed. ``record`` saves the run.
     """
     session = SimulationSession(config)
     if teleop is not None:
         pipeline = PerceptionPipeline(open_pose_source(teleop, config), config, config.filter.kind)
         session.attach_teleop(SimClockTeleopInput(pipeline))
+    if record:
+        session.start_recording(SessionRecorder())
     sim = session.simulation
     steps_per_report = max(1, round(report_interval / sim.timestep))
     total_steps = math.ceil(duration / sim.timestep)
@@ -99,6 +172,9 @@ def run_headless(
             ),
         )
     wall = time.perf_counter() - started
+    if record:
+        path = session.stop_recording(new_recording_path(config))
+        log.info("recording saved", extra=fields(path=path))
     session.close()
     log.info(
         "headless run complete",

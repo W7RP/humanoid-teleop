@@ -24,6 +24,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     sandbox = commands.add_parser("sandbox", help="interactive PySide6 physics sandbox")
     sandbox.add_argument("--teleop", metavar="SOURCE", help=teleop_help)
+    sandbox.add_argument(
+        "--record", action="store_true", help="record from the start; saved when the window closes"
+    )
     commands.add_parser("viewer", help="MuJoCo's native viewer (mouse perturbations)")
     commands.add_parser("info", help="print the robot model summary")
 
@@ -31,6 +34,21 @@ def _parser() -> argparse.ArgumentParser:
     headless.add_argument("--duration", type=float, default=3.0, help="sim seconds")
     headless.add_argument("--report-interval", type=float, default=0.25, help="sim seconds")
     headless.add_argument("--teleop", metavar="SOURCE", help=teleop_help)
+    headless.add_argument("--record", action="store_true", help="save the run as a recording")
+
+    replay = commands.add_parser("replay", help="play back a recording")
+    replay.add_argument("recording", type=Path, help="a recording directory")
+    replay.add_argument(
+        "--headless",
+        action="store_true",
+        help="no window: replay as fast as possible and check it against the recording "
+        "(exit 1 unless identical)",
+    )
+    replay.add_argument(
+        "--allow-model-mismatch",
+        action="store_true",
+        help="replay even if the robot model files differ from the recording's",
+    )
 
     pose = commands.add_parser("pose", help="human pose viewer (camera, video or synthetic)")
     pose.add_argument(
@@ -85,11 +103,14 @@ def _dispatch(command: str, config: AppConfig, args: argparse.Namespace) -> int:
     from humanoid_teleop.app import application
 
     handlers: dict[str, Callable[[], int]] = {
-        "sandbox": lambda: application.run_sandbox(config, args.teleop),
+        "sandbox": lambda: application.run_sandbox(config, args.teleop, args.record),
         "viewer": lambda: application.run_native_viewer(config),
         "info": lambda: _print_info(config),
         "headless": lambda: application.run_headless(
-            config, args.duration, args.report_interval, args.teleop
+            config, args.duration, args.report_interval, args.teleop, args.record
+        ),
+        "replay": lambda: application.run_replay(
+            config, args.recording, args.headless, args.allow_model_mismatch
         ),
         "pose": lambda: _run_pose(config, args),
         "fetch-models": lambda: application.fetch_models(config),

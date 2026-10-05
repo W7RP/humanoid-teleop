@@ -13,7 +13,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, PerceptionResult
+from humanoid_teleop.app.perception_pipeline import (
+    FrameSink,
+    PerceptionPipeline,
+    PerceptionResult,
+)
 from humanoid_teleop.app.perception_runner import PerceptionRunner
 
 
@@ -21,12 +25,18 @@ class TeleopInput(Protocol):
     @property
     def description(self) -> str: ...
 
-    def poll(self, sim_time: float) -> PerceptionResult | None:
-        """A pose newer than the last one returned, or None."""
+    def poll(self, sim_time: float, step: int) -> PerceptionResult | None:
+        """A pose newer than the last one returned, or None. ``step``: physics
+        steps since the session started (a replay hands out poses by step)."""
         ...
 
     def latest(self) -> PerceptionResult | None:
         """The most recent pose (for display), new or not."""
+        ...
+
+    def restart(self, sink: FrameSink | None) -> None:
+        """Start perception over with no history; raw frames from then on go to ``sink``.
+        No pose from before the restart is returned afterwards."""
         ...
 
     def close(self) -> None: ...
@@ -37,6 +47,7 @@ class ThreadedTeleopInput:
         self._runner = runner
         self._description = description
         self._last_seen: float | None = None
+        self._restarted = 0  # the runner's restart count to wait for
 
     @property
     def description(self) -> str:
@@ -46,7 +57,9 @@ class ThreadedTeleopInput:
     def runner(self) -> PerceptionRunner:
         return self._runner
 
-    def poll(self, sim_time: float) -> PerceptionResult | None:
+    def poll(self, sim_time: float, step: int) -> PerceptionResult | None:
+        if self._runner.restarts < self._restarted:
+            return None
         result = self._runner.latest()
         if result is None or result.raw.timestamp == self._last_seen:
             return None
@@ -55,6 +68,10 @@ class ThreadedTeleopInput:
 
     def latest(self) -> PerceptionResult | None:
         return self._runner.latest()
+
+    def restart(self, sink: FrameSink | None) -> None:
+        self._restarted = self._runner.restart(sink)
+        self._last_seen = None
 
     def close(self) -> None:
         self._runner.stop()
@@ -79,7 +96,7 @@ class SimClockTeleopInput:
         position = self._latest.raw.timestamp if self._latest is not None else 0.0
         self._start = sim_time - position
 
-    def poll(self, sim_time: float) -> PerceptionResult | None:
+    def poll(self, sim_time: float, step: int) -> PerceptionResult | None:
         newest: PerceptionResult | None = None
         while not self._finished:
             if self._pending is None:
@@ -96,6 +113,11 @@ class SimClockTeleopInput:
 
     def latest(self) -> PerceptionResult | None:
         return self._latest
+
+    def restart(self, sink: FrameSink | None) -> None:
+        self._pipeline.restart(sink)
+        self._pending = None  # stepped before the restart: its history is gone
+        self._latest = None
 
     def close(self) -> None:
         self._pipeline.close()

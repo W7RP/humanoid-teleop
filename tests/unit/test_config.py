@@ -143,3 +143,13 @@ def test_props_need_the_right_number_of_sizes_and_unique_names(tmp_path: Path) -
     raw["scene"]["props"][1]["name"] = raw["scene"]["props"][0]["name"]
     with pytest.raises(ConfigError, match="unique"):
         load_config(_write(tmp_path, raw))
+
+
+def test_config_survives_a_round_trip_through_plain_data(tmp_path: Path) -> None:
+    import json
+
+    from humanoid_teleop.common.config import config_from_dict, config_to_dict
+
+    config = load_config()
+    raw = json.loads(json.dumps(config_to_dict(config)))
+    assert config_from_dict(raw, tmp_path) == config

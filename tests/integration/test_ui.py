@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QWidget
 
+from humanoid_teleop.app.replay_session import open_replay
 from humanoid_teleop.app.session import SimulationSession
 from humanoid_teleop.common.config import AppConfig
+from humanoid_teleop.recording.recorder import SessionRecorder
 from humanoid_teleop.visualization.ui.main_window import MainWindow
 
 pytestmark = pytest.mark.ui
@@ -220,3 +223,49 @@ def test_estimation_tab_and_state_source_selector(
     source.setCurrentIndex(source.findData("ground_truth"))
     noise.setCurrentIndex(noise.findData(0.0))
     assert session.state_source == "ground_truth" and session.sensor_noise_scale == 0.0
+
+
+def test_record_button_records_and_saves(
+    qt_app: QApplication, config: AppConfig, tmp_path: Path
+) -> None:
+    session = SimulationSession(config)
+    window = MainWindow(
+        session, config.viewer.frame_rate, config.disturbance, new_recording=lambda: tmp_path / "r1"
+    )
+    try:
+        button = window.findChild(QPushButton, "recordButton")
+        assert button is not None and button.isVisibleTo(window)
+        button.setChecked(True)
+        assert session.recording
+        session.advance(200)
+        button.setChecked(False)
+        assert not session.recording
+        assert (tmp_path / "r1" / "meta.json").is_file()
+        assert _label(window, "recordingLabel").text() == "saved r1"
+    finally:
+        window.close()
+
+
+def test_replay_window_locks_the_controls(
+    qt_app: QApplication, config: AppConfig, tmp_path: Path
+) -> None:
+    session = SimulationSession(config)
+    session.start_recording(SessionRecorder())
+    session.advance(100)
+    path = session.stop_recording(tmp_path / "short")
+    session.close()
+    replay = open_replay(path)
+    window = MainWindow(replay.session, config.viewer.frame_rate, config.disturbance, replay=replay)
+    try:
+        for name in ("pushSmall", "resetButton"):
+            button = window.findChild(QPushButton, name)
+            assert button is not None and not button.isEnabled()
+        mode = window.findChild(QComboBox, "modeCombo")
+        assert mode is not None and not mode.isEnabled()
+        QTest.keyPress(window, Qt.Key.Key_W)
+        assert replay.session.status().drive_source == "none"  # drive keys do nothing
+        replay.run_to_end()
+        QTest.qWait(100)
+        assert _label(window, "recordingLabel").text().endswith("100/100 (identical)")
+    finally:
+        window.close()

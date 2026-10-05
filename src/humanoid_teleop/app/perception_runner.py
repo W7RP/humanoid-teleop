@@ -13,7 +13,11 @@ import threading
 import time
 from dataclasses import dataclass
 
-from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, PerceptionResult
+from humanoid_teleop.app.perception_pipeline import (
+    FrameSink,
+    PerceptionPipeline,
+    PerceptionResult,
+)
 from humanoid_teleop.common.config import FilterKind
 from humanoid_teleop.common.logging import fields
 
@@ -40,6 +44,8 @@ class PerceptionRunner:
         self._stop = threading.Event()
         self._latest: PerceptionResult | None = None
         self._pending_filter: FilterKind | None = None
+        self._pending_restart: tuple[FrameSink | None] | None = None
+        self._restarts = 0  # restarts applied on the perception thread
         self._frames = 0
         self._rate = self._processing = self._latency = 0.0
         self._detection = 0.0
@@ -63,6 +69,18 @@ class PerceptionRunner:
         with self._lock:
             self._pending_filter = kind
 
+    def restart(self, sink: FrameSink | None) -> int:
+        """``PerceptionPipeline.restart``, applied on the perception thread before
+        its next frame. Returns the ``restarts`` count that marks it applied."""
+        with self._lock:
+            self._pending_restart = (sink,)
+            return self._restarts + 1
+
+    @property
+    def restarts(self) -> int:
+        with self._lock:
+            return self._restarts
+
     def stats(self) -> RunnerStats:
         with self._lock:
             return RunnerStats(
@@ -84,6 +102,14 @@ class PerceptionRunner:
             while not self._stop.is_set():
                 with self._lock:
                     pending, self._pending_filter = self._pending_filter, None
+                    restart, self._pending_restart = self._pending_restart, None
+                if restart is not None:
+                    self._pipeline.restart(restart[0])
+                    # A restart drops the stale result: the session must not
+                    # take a pose from before the recording began.
+                    with self._lock:
+                        self._latest = None
+                        self._restarts += 1
                 if pending is not None:
                     self._pipeline.set_filter(pending)
                 result = self._pipeline.step()
