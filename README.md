@@ -64,6 +64,9 @@ teleports the robot into a pose.
   force sensors, and an error-state EKF that rebuilds the robot's state
   from them. The controllers run on that estimate rather than on the
   simulator's state. See [docs/estimation.md](docs/estimation.md).
+- **Recording and replay:** sessions are recorded as raw pose landmarks plus
+  every input with the step it took effect at, and replay bit-exactly, live
+  sessions included. See [docs/recording.md](docs/recording.md).
 - **Views:** a third-person observer camera, and a camera in the robot's
   head that shows what it sees, side by side with the operator's video in
   split view. See [docs/views.md](docs/views.md).
@@ -88,8 +91,24 @@ Built milestone by milestone, and each milestone leaves a runnable system.
 | 6 | Locomotion: gait detection, footsteps, walking controller | **done** |
 | 7 | Robot first-person and split views | **done** |
 | 8 | Simulated sensors and state estimation | **done** |
-| 9 | Deterministic recording and replay | next |
-| 10 | Robustness experiments: latency, noise, dropouts | |
+| 9 | Deterministic recording and replay | **done** |
+| 10 | Robustness experiments: latency, noise, dropouts | next |
+
+## What Milestone 9 showed
+
+A session can now be recorded and replayed without the camera, and the
+replay is exact: every joint position and velocity matches the original
+bit for bit. That includes live sessions, where the perception thread and
+the UI's frame timing decide which pose the robot sees when. The recording
+pins each input to the physics step it took effect at, and keeps the raw
+landmarks rather than video (about 3 MB per minute).
+
+Two latent nondeterminisms turned up on the way. The session polled the
+operator at the start of each `advance` call, so the UI's uneven frame
+chunks shifted when poses were taken. And a reset left the controllers of
+other modes holding stale state. Both are fixed. A replay compares itself
+with the recording and names the first step that differs, which makes it
+a regression check for any later change.
 
 ## What Milestone 8 showed
 

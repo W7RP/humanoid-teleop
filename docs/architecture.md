@@ -31,7 +31,7 @@ Planned package layout (packages are created when their milestone starts):
 | `estimation/` | state estimation from simulated sensors (`simulation/sensors.py`) | 8 |
 | `recording/` | session record and deterministic replay | 9 |
 
-## What exists (Milestones 1–8)
+## What exists (Milestones 1–9)
 
 ```text
 __main__.py (CLI)            experiments/push_recovery.py
@@ -95,6 +95,12 @@ visualization/ui/pose_window.py ──► ui/skeleton_view.py, ui/pose_format.py
   type. It turns sensor readings into a `RobotState`, the same type the
   simulator produces, so controllers can't tell which they were given.
   `simulation/sensors.py` is the only place sensor data is read from MuJoCo.
+- `recording` depends on `common` and the perception types. It defines the
+  file format, collects a session (`SessionRecorder`) and feeds one back
+  (`ReplayTeleopInput`). The session calls the recorder; `app/replay_session.py`
+  builds a session that replays. Every input that changes the simulation goes
+  through a recorded session method, which is what makes replays exact
+  ([recording.md](recording.md), [ADR 0001](adr/0001-recording-format.md)).
 - `control` depends on `common` and `kinematics`. Controllers take a
   `RobotState` (and optionally a `TeleopCommand` and a `LocomotionCommand`)
   and return torques. They never touch the simulation, so in Milestone 8 the

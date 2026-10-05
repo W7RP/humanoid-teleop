@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No release has been
+tagged yet; milestones 1 to 8 predate this file (see the README's status table
+and the git history).
+
+## [Unreleased]
+
+### Added
+- Session recording and replay (Milestone 9): `--record` for `sandbox` and
+  `headless`, a Record button, and a `replay` command that plays a recording
+  in the window or checks it headless against the recorded telemetry.
+- Recording format version 1 (ADR 0001) with validation on load.
+- `PerceptionPipeline.restart` and a frame sink for recording raw poses.
+
+### Changed
+- Operator input is polled on control-period boundaries of a session-wide
+  step count, so the result no longer depends on how `advance` is chunked.
+- A session reset now resets every cached controller, not only the active one.
+- `TeleopInput.poll` takes the step as well as the simulation time.
