@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from humanoid_teleop.common.types import LocomotionCommand
+from humanoid_teleop.common.types import LocomotionCommand, RobotState
 from humanoid_teleop.control.controller import Controller, ControlOutput
 from humanoid_teleop.control.targets import TeleopCommand
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
@@ -21,8 +21,11 @@ class ControlLoop:
         controller: Controller,
         decimation: int,
         observer: Callable[[ControlOutput], None] | None = None,
+        sense: Callable[[], RobotState] | None = None,
     ) -> None:
+        """``sense`` gives the controller its view of the robot (default: ground truth)."""
         self._sim = sim
+        self._sense = sense or sim.state
         self._observer = observer
         self._decimation = decimation
         self.controller = controller
@@ -45,9 +48,7 @@ class ControlLoop:
     def run(self, num_steps: int) -> None:
         for _ in range(num_steps):
             if self._phase == 0:
-                self._last = self.controller.compute(
-                    self._sim.state(), self.command, self.locomotion
-                )
+                self._last = self.controller.compute(self._sense(), self.command, self.locomotion)
                 self._sim.set_joint_torques(self._last.torques)
                 if self._observer is not None:
                     self._observer(self._last)

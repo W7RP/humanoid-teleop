@@ -74,6 +74,8 @@ class BalanceConfig:
 ControlMode = Literal["passive", "posture", "balance"]
 CONTROL_MODES: tuple[ControlMode, ...] = typing.get_args(ControlMode)
 ViewMode = Literal["third", "first", "split"]  # third-person, first-person, both
+StateSource = Literal["ground_truth", "estimated"]
+STATE_SOURCES: tuple[StateSource, ...] = typing.get_args(StateSource)
 VIEW_MODES: tuple[ViewMode, ...] = typing.get_args(ViewMode)
 
 
@@ -348,6 +350,47 @@ class ViewerConfig:
 
 
 @dataclass(frozen=True)
+class SensorConfig:
+    """Simulated sensors: what a real robot's software would get to read."""
+
+    seed: int  # noise is drawn from a seeded generator, so runs are repeatable
+    noise_scale: float  # multiplies every noise and bias term (0 = perfect sensors)
+    gyro_sensor: str  # MuJoCo sensor names in the robot model (the pelvis IMU)
+    accelerometer_sensor: str
+    gyro_noise: float  # rad/s, per sample (std)
+    gyro_bias: float  # rad/s, std of the constant bias drawn at each reset
+    accel_noise: float  # m/s^2, per sample
+    accel_bias: float  # m/s^2
+    encoder_resolution: float  # rad, position quantization
+    encoder_position_noise: float  # rad
+    encoder_velocity_noise: float  # rad/s
+    foot_force_noise: float  # N
+
+
+@dataclass(frozen=True)
+class EkfConfig:
+    accel_noise: float  # m/s^2: accelerometer noise driving the prediction
+    gyro_noise: float  # rad/s
+    gyro_bias_walk: float  # rad/s/sqrt(s): how fast the gyro bias may wander
+    foot_position_noise: float  # m: a stance foot stays put, to within this
+    foot_velocity_noise: float  # m/s: leg-odometry velocity
+    initial_tilt: float  # rad: uncertainty of the tilt at start
+    initial_gyro_bias: float  # rad/s
+    still_rate_noise: float  # rad/s: how still "standing still" is (zero-rate update)
+    still_joint_speed: float  # rad/s: no joint faster than this counts as standing still
+    still_rate_gate: float  # rad/s: nor the bias-corrected gyro
+
+
+@dataclass(frozen=True)
+class EstimationConfig:
+    state_source: StateSource  # what the controllers are given
+    contact_on_force: float  # N: a foot is in contact above this...
+    contact_off_force: float  # ... and stays so until below this
+    contact_filter_time: float  # s: low-pass on the foot force before thresholding
+    ekf: EkfConfig
+
+
+@dataclass(frozen=True)
 class HeadCameraConfig:
     """The robot's first-person camera, fixed to a body (the G1 has no neck)."""
 
@@ -392,6 +435,8 @@ class AppConfig:
     viewer: ViewerConfig
     third_person_camera: ThirdPersonCameraConfig
     head_camera: HeadCameraConfig
+    sensors: SensorConfig
+    estimation: EstimationConfig
     logging: LoggingConfig
 
 
@@ -411,6 +456,41 @@ def load_config(path: Path | None = None) -> AppConfig:
     config = _build(AppConfig, raw, "", config_path.parent)
     _validate(config)
     return config
+
+
+def _validate_estimation(sensors: SensorConfig, estimation: EstimationConfig) -> None:
+    noise = (
+        sensors.noise_scale,
+        sensors.gyro_noise,
+        sensors.gyro_bias,
+        sensors.accel_noise,
+        sensors.accel_bias,
+        sensors.encoder_resolution,
+        sensors.encoder_position_noise,
+        sensors.encoder_velocity_noise,
+        sensors.foot_force_noise,
+    )
+    if min(noise) < 0.0:
+        raise ConfigError("sensor noise, bias and resolution values must be non-negative")
+    if estimation.contact_filter_time < 0.0:
+        raise ConfigError("estimation.contact_filter_time must be non-negative")
+    if not 0.0 < estimation.contact_off_force < estimation.contact_on_force:
+        raise ConfigError("estimation needs 0 < contact_off_force < contact_on_force")
+    ekf = estimation.ekf
+    values = (
+        ekf.accel_noise,
+        ekf.gyro_noise,
+        ekf.gyro_bias_walk,
+        ekf.foot_position_noise,
+        ekf.foot_velocity_noise,
+        ekf.initial_tilt,
+        ekf.initial_gyro_bias,
+        ekf.still_rate_noise,
+        ekf.still_joint_speed,
+        ekf.still_rate_gate,
+    )
+    if min(values) <= 0.0:
+        raise ConfigError("estimation.ekf noise and uncertainty values must be positive")
 
 
 def _validate_scene(scene: SceneConfig) -> None:
@@ -454,6 +534,7 @@ def _validate(config: AppConfig) -> None:
         raise ConfigError(f"simulation.model_path does not exist: {sim.model_path}")
     _validate_views(config)
     _validate_scene(config.scene)
+    _validate_estimation(config.sensors, config.estimation)
     if not 0.0 <= config.robot.torque_speed_knee_fraction < 1.0:
         raise ConfigError("robot.torque_speed_knee_fraction must be in [0, 1)")
     if any(rule.value <= 0.0 for rule in config.robot.velocity_limits):

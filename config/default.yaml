@@ -210,6 +210,58 @@ viewer:
   # trigger an unbounded catch-up burst (0.1 s of sim time at 2 ms steps).
   max_steps_per_frame: 50
 
+# Simulated sensors (Milestone 8). Noise comes from a seeded generator, so a
+# run is repeatable; noise_scale multiplies every noise and bias term.
+# Magnitudes are typical of a MEMS IMU and 14-bit magnetic joint encoders.
+sensors:
+  seed: 0
+  noise_scale: 1.0
+  gyro_sensor: imu-pelvis-angular-velocity        # the G1's pelvis IMU
+  accelerometer_sensor: imu-pelvis-linear-acceleration
+  gyro_noise: 0.004         # rad/s per 2 ms sample (~0.014 deg/s/sqrt(Hz))
+  gyro_bias: 0.005          # rad/s, turn-on bias std (~0.3 deg/s)
+  accel_noise: 0.03         # m/s^2 per sample
+  accel_bias: 0.05          # m/s^2
+  encoder_resolution: 0.00038   # rad: 14 bits per turn
+  encoder_position_noise: 0.0002  # rad
+  encoder_velocity_noise: 0.02    # rad/s
+  foot_force_noise: 5.0     # N
+
+# State estimation: the robot's state rebuilt from the sensors alone.
+estimation:
+  state_source: estimated   # or ground_truth: what the controllers are given
+  # A foot counts as in contact above on_force, until it drops below off_force.
+  # 40/20 N registered touchdown late enough to tip the robot in turns; with
+  # 5 N of sensor noise, 20/10 never flickers.
+  contact_on_force: 20.0
+  contact_off_force: 10.0
+  # Low-pass on the force before thresholding. Off by default: 5 ms helps at
+  # 3x sensor noise (contact flags flicker, 86 % agreement; 5 of 8 walking
+  # cases survived instead of 2), but its latency cost 3 of 22 hard cases at 1x.
+  contact_filter_time: 0.0  # s
+  # Error-state EKF over the IMU's position, velocity, orientation and gyro
+  # bias, driven by the IMU and corrected by every foot in contact.
+  ekf:
+    accel_noise: 0.5        # m/s^2
+    gyro_noise: 0.02        # rad/s
+    gyro_bias_walk: 0.00002 # rad/s/sqrt(s): MEMS bias wanders slowly
+    foot_position_noise: 0.01   # m: how far a stance foot may move
+    foot_velocity_noise: 0.05   # m/s
+    initial_tilt: 0.05      # rad
+    # Below the sensors' 0.005 on purpose: a loose prior let the filter blame
+    # the pelvis's swaying under an operator's arm pump on the bias (0.02 rad/s
+    # within half a second) and the robot fell. 0.001 survived 20 of 22 hard
+    # walking cases on estimated state, 0.003 17 and 0.01 17.
+    initial_gyro_bias: 0.001 # rad/s
+    # Standing still on both feet, the gyro reads its bias. Walking, the
+    # yaw-rate bias is barely observable and foot slip got blamed on it:
+    # it settled with the wrong sign and heading drifted 0.4 deg/s.
+    still_rate_noise: 0.01  # rad/s: balance sway
+    still_joint_speed: 0.3  # rad/s
+    # Applied while settling (pitching at 0.045 rad/s) it learned a pitch-rate
+    # bias of 0.02 and the standing tilt error quadrupled.
+    still_rate_gate: 0.02   # rad/s
+
 # The robot's first-person view. The G1 has no neck: the head is part of
 # the torso, so the camera turns with the waist (and with LOOK). The real
 # robot carries a depth camera in the face; this sits just in front of it.

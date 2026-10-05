@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QSizePolicy,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -36,10 +37,16 @@ from humanoid_teleop.visualization.ui.drive_keys import DRIVE_HELP, DRIVE_KEYS, 
 from humanoid_teleop.visualization.ui.forms import RowForm
 from humanoid_teleop.visualization.ui.intent_format import intent_rows
 from humanoid_teleop.visualization.ui.qt_images import to_qimage
-from humanoid_teleop.visualization.ui.status_format import Row, status_rows
+from humanoid_teleop.visualization.ui.status_format import (
+    STATE_SOURCE_LABELS,
+    Row,
+    estimation_rows,
+    status_rows,
+)
 from humanoid_teleop.visualization.ui.views import VIEW_LABELS, layout_for, next_view
 
 SPEED_CHOICES = (0.1, 0.25, 0.5, 1.0, 2.0)
+NOISE_CHOICES = (0.0, 1.0, 3.0, 10.0)
 _SIDE_PANEL_WIDTH = 300
 _INTENT_PANEL_WIDTH = 360
 
@@ -113,8 +120,13 @@ class MainWindow(QMainWindow):
     def _build_side_panel(self) -> QWidget:
         self._status_form = QFormLayout()
         self._status_labels: dict[str, QLabel] = {}
-        status_box = QGroupBox("Robot status")
+        status_box = QWidget()
         status_box.setLayout(self._status_form)
+        self._estimation = RowForm("Estimate vs ground truth", "estimation")
+        tabs = QTabWidget()
+        tabs.setObjectName("sideTabs")
+        tabs.addTab(status_box, "Robot")
+        tabs.addTab(self._estimation, "Estimation")
 
         self._balance_view = BalanceView()
         balance_layout = QVBoxLayout()
@@ -123,7 +135,7 @@ class MainWindow(QMainWindow):
         balance_box.setLayout(balance_layout)
 
         side = QVBoxLayout()
-        side.addWidget(status_box)
+        side.addWidget(tabs)
         side.addWidget(balance_box, 1)
         panel = QWidget()
         panel.setLayout(side)
@@ -201,8 +213,37 @@ class MainWindow(QMainWindow):
         controls.addWidget(self._direction)
         controls.addWidget(small)
         controls.addWidget(large)
+        controls.addSpacing(24)
+        self._source = QComboBox()
+        self._source.setObjectName("stateSource")
+        for source, label in STATE_SOURCE_LABELS.items():
+            self._source.addItem(label, source)
+        self._source.setCurrentIndex(self._source.findData(self._session.state_source))
+        self._source.currentIndexChanged.connect(self._source_changed)
+        self._noise = QComboBox()
+        self._noise.setObjectName("noiseScale")
+        for scale in NOISE_CHOICES:
+            self._noise.addItem(f"{scale:g}x", scale)
+        current = self._noise.findData(self._session.sensor_noise_scale)
+        if current < 0:
+            self._noise.addItem(
+                f"{self._session.sensor_noise_scale:g}x", self._session.sensor_noise_scale
+            )
+            current = self._noise.count() - 1
+        self._noise.setCurrentIndex(current)
+        self._noise.currentIndexChanged.connect(self._noise_changed)
+        controls.addWidget(QLabel("Controllers see"))
+        controls.addWidget(self._source)
+        controls.addWidget(QLabel("Sensor noise"))
+        controls.addWidget(self._noise)
         controls.addStretch(1)
         return controls
+
+    def _source_changed(self) -> None:
+        self._session.state_source = self._source.currentData()
+
+    def _noise_changed(self) -> None:
+        self._session.sensor_noise_scale = float(self._noise.currentData())
 
     def _toggle_running(self) -> None:
         if self._session.running:
@@ -307,6 +348,7 @@ class MainWindow(QMainWindow):
         status = self._session.status()
         for row in status_rows(status):
             self._show_row(row)
+        self._estimation.show_rows(estimation_rows(status))
         heading = yaw_angle(status.state.base_orientation)
         self._balance_view.show_balance(status.balance, status.cop, heading)
         self._show_operator(status)

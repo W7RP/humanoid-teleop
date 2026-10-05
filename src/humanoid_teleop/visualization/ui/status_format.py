@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from humanoid_teleop.app.session import SessionStatus
+from humanoid_teleop.common.config import StateSource
 from humanoid_teleop.common.math import FloatArray
 from humanoid_teleop.common.types import FootState
 from humanoid_teleop.control.balance import BalanceStatus
@@ -171,4 +172,73 @@ def teleop_rows(status: SessionStatus) -> list[Row]:
         Row("teleop", "Teleop", state, color),
         Row("teleop_hand", "Hand error L / R", _side_mm(teleop.hand_errors)),
         Row("teleop_ik", "IK residual L / R", _side_mm(ik)),
+    ]
+
+
+STATE_SOURCE_LABELS: dict[StateSource, str] = {
+    "estimated": "Estimate (EKF)",
+    "ground_truth": "Ground truth",
+}
+
+
+def _sides(left: bool, right: bool) -> str:
+    return f"{'L' if left else '-'} {'R' if right else '-'}"
+
+
+def estimation_rows(status: SessionStatus) -> list[tuple[str, str, str]]:
+    """(title, text, colour) rows comparing the sensor-based estimate with ground truth.
+
+    Always the same titles in the same order (a RowForm updates in place).
+    """
+    titles = (
+        "Controllers see",
+        "Sensor noise",
+        "Tilt / heading error",
+        "Position error",
+        "COM velocity error",
+        "Contacts est / true",
+        "Yaw gyro bias est / true",
+        "IMU",
+        "Foot force sensors",
+    )
+    est = status.estimation
+    if est is None:
+        return [(title, "—", NEUTRAL) for title in titles]
+    r = est.readings
+    position = est.position_error
+    contacts, truth = est.contacts, est.true_contacts
+    tilt = est.tilt_error_deg
+    velocity = est.velocity_error
+    return [
+        (titles[0], STATE_SOURCE_LABELS[est.source], NEUTRAL),
+        (titles[1], f"{est.noise_scale:g}x", NEUTRAL),
+        (
+            titles[2],
+            f"{tilt:.2f} deg / {est.heading_error_deg:+.2f} deg",
+            WARN if tilt > 2.0 else NEUTRAL,
+        ),
+        (
+            titles[3],
+            f"{1000 * float(np.linalg.norm(position[:2])):.0f} mm across, "
+            f"{1000 * position[2]:+.0f} mm up",
+            NEUTRAL,
+        ),
+        (titles[4], f"{1000 * velocity:.0f} mm/s", WARN if velocity > 0.1 else NEUTRAL),
+        (
+            titles[5],
+            f"{_sides(*contacts)}  /  {_sides(*truth)}",
+            NEUTRAL if contacts == truth else WARN,
+        ),
+        (
+            titles[6],
+            f"{1000 * est.gyro_bias[2]:+.1f} / {1000 * est.true_gyro_bias[2]:+.1f} mrad/s",
+            NEUTRAL,
+        ),
+        (
+            titles[7],
+            f"|w| {float(np.linalg.norm(r.gyro)):.2f} rad/s, "
+            f"|a| {float(np.linalg.norm(r.accelerometer)):.1f} m/s2",
+            NEUTRAL,
+        ),
+        (titles[8], f"{r.foot_forces[0]:.0f} / {r.foot_forces[1]:.0f} N", NEUTRAL),
     ]

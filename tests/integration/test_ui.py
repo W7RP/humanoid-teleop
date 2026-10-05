@@ -206,3 +206,17 @@ def test_v_key_cycles_the_view(window: MainWindow) -> None:
         QTest.keyClick(window, Qt.Key.Key_V)
         seen.append(window.view)
     assert seen == ["first", "split", "third"]
+
+
+def test_estimation_tab_and_state_source_selector(
+    window: MainWindow, session: SimulationSession
+) -> None:
+    session.advance(100)
+    QTest.qWait(100)
+    assert _label(window, "estimation_Controllers see").text() == "Estimate (EKF)"
+    source = window.findChild(QComboBox, "stateSource")
+    noise = window.findChild(QComboBox, "noiseScale")
+    assert source is not None and noise is not None
+    source.setCurrentIndex(source.findData("ground_truth"))
+    noise.setCurrentIndex(noise.findData(0.0))
+    assert session.state_source == "ground_truth" and session.sensor_noise_scale == 0.0

@@ -31,7 +31,7 @@ import numpy as np
 from humanoid_teleop.app.perception_pipeline import PerceptionPipeline, open_pose_source
 from humanoid_teleop.app.session import SimulationSession
 from humanoid_teleop.app.teleop_input import SimClockTeleopInput
-from humanoid_teleop.common.config import AppConfig, EnvelopeConfig, load_config
+from humanoid_teleop.common.config import STATE_SOURCES, AppConfig, EnvelopeConfig, load_config
 from humanoid_teleop.common.math import yaw_angle
 from humanoid_teleop.common.types import GaitMode, LocomotionCommand
 from humanoid_teleop.locomotion.footstep_planner import wrap
@@ -146,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--commands-only", action="store_true")
     parser.add_argument("--operators-only", action="store_true")
     parser.add_argument("--workers", type=int, help="parallel cases (default: CPU count)")
+    parser.add_argument(
+        "--state-source",
+        choices=STATE_SOURCES,
+        help="what the controllers see (default: estimation.state_source)",
+    )
     parser.add_argument("--output", type=Path, help="write a CSV of the results")
     args = parser.parse_args(argv)
     logging.disable(logging.WARNING)
@@ -153,6 +158,9 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config(args.config)
     # An empty floor: the props would stop long straight walks.
     config = dataclasses.replace(config, scene=dataclasses.replace(config.scene, props=()))
+    if args.state_source:
+        estimation = dataclasses.replace(config.estimation, state_source=args.state_source)
+        config = dataclasses.replace(config, estimation=estimation)
     if args.no_envelope:
         locomotion = dataclasses.replace(config.locomotion, envelope=UNLIMITED)
         config = dataclasses.replace(config, locomotion=locomotion)

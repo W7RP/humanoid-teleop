@@ -96,6 +96,9 @@ def test_integer_is_accepted_for_float(tmp_path: Path) -> None:
         ("viewer", "view", "sideways"),
         ("head_camera", "fovy_deg", 0.0),
         ("head_camera", "width", 0),
+        ("sensors", "gyro_noise", -0.1),
+        ("estimation", "contact_off_force", 50.0),  # above contact_on_force
+        ("estimation", "state_source", "magic"),
     ],
 )
 def test_invalid_values_are_rejected(tmp_path: Path, section: str, key: str, value: object) -> None:

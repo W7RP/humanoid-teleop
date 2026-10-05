@@ -61,8 +61,9 @@ def test_turns_in_place(session: SimulationSession) -> None:
     _run(session, 12.0)
     state = session.status().state
     # Stepping starts after the 1 s lowering; the turn rate ramps over two steps.
-    turned = yaw_angle(state.base_orientation)
-    assert math.degrees(turned) == pytest.approx(math.degrees(0.3 * 10.4) - 360, abs=25)
+    expected = 0.3 * 10.4
+    error = math.remainder(yaw_angle(state.base_orientation) - expected, math.tau)
+    assert abs(math.degrees(error)) < 25
     assert np.linalg.norm(state.base_position[:2]) < 0.3
 
 

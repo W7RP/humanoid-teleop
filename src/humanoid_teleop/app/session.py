@@ -18,10 +18,16 @@ import numpy as np
 from humanoid_teleop.app.control_loop import ControlLoop
 from humanoid_teleop.app.perception_pipeline import PerceptionResult
 from humanoid_teleop.app.realtime import RealTimeStepper
+from humanoid_teleop.app.state_provider import StateProvider
 from humanoid_teleop.app.teleop_input import SimClockTeleopInput, TeleopInput
-from humanoid_teleop.common.config import AppConfig, EnvelopeConfig, control_decimation
+from humanoid_teleop.common.config import (
+    AppConfig,
+    EnvelopeConfig,
+    StateSource,
+    control_decimation,
+)
 from humanoid_teleop.common.logging import fields
-from humanoid_teleop.common.math import tilt_angle, yaw_angle
+from humanoid_teleop.common.math import FloatArray, quat_to_rotmat, tilt_angle, yaw_angle
 from humanoid_teleop.common.types import LocomotionCommand, RobotState
 from humanoid_teleop.control.balance import (
     BalanceAssessment,
@@ -36,12 +42,14 @@ from humanoid_teleop.control.controller import (
     standing_posture,
 )
 from humanoid_teleop.control.targets import Stance, TeleopCommand
+from humanoid_teleop.estimation.state_estimator import StateEstimator
 from humanoid_teleop.kinematics.robot_model import KinematicModel
 from humanoid_teleop.locomotion.gait_controller import WalkingOutput
 from humanoid_teleop.motion.intent import Intent, IntentFrame
 from humanoid_teleop.retargeting.upper_body import TeleopResult, UpperBodyTeleop
 from humanoid_teleop.simulation.environment import HEAD_CAMERA, build_world
 from humanoid_teleop.simulation.mujoco_sim import MujocoSimulation
+from humanoid_teleop.simulation.sensors import SensorReadings, SensorSuite
 from humanoid_teleop.visualization.cameras import (
     OffscreenRenderer,
     RendererFactory,
@@ -97,6 +105,48 @@ class TeleopStatus:
 
 
 @dataclass(frozen=True)
+class EstimationStatus:
+    """The estimate against ground truth, and what the sensors read."""
+
+    source: StateSource  # what the controllers are given
+    noise_scale: float
+    readings: SensorReadings
+    estimate: RobotState
+    truth: RobotState
+    gyro_bias: FloatArray  # estimated (rad/s)
+    true_gyro_bias: FloatArray  # what the simulated IMU actually adds
+
+    @property
+    def tilt_error_deg(self) -> float:
+        """Angle between the true and estimated body z axes."""
+        true_z = quat_to_rotmat(self.truth.base_orientation)[:, 2]
+        estimated_z = quat_to_rotmat(self.estimate.base_orientation)[:, 2]
+        return math.degrees(math.acos(float(np.clip(true_z @ estimated_z, -1.0, 1.0))))
+
+    @property
+    def heading_error_deg(self) -> float:
+        error = yaw_angle(self.estimate.base_orientation) - yaw_angle(self.truth.base_orientation)
+        return math.degrees(math.remainder(error, math.tau))
+
+    @property
+    def position_error(self) -> FloatArray:
+        return np.asarray(self.estimate.base_position - self.truth.base_position)
+
+    @property
+    def velocity_error(self) -> float:
+        error = self.estimate.center_of_mass_velocity - self.truth.center_of_mass_velocity
+        return float(np.linalg.norm(error))
+
+    @property
+    def contacts(self) -> tuple[bool, bool]:
+        return self.estimate.feet[0].in_contact, self.estimate.feet[1].in_contact
+
+    @property
+    def true_contacts(self) -> tuple[bool, bool]:
+        return self.truth.feet[0].in_contact, self.truth.feet[1].in_contact
+
+
+@dataclass(frozen=True)
 class SessionStatus:
     running: bool
     mode: str
@@ -112,6 +162,7 @@ class SessionStatus:
     teleop: TeleopStatus | None
     drive_source: str  # who commands the legs: "manual", "operator" or "none"
     walking: WalkingOutput | None  # None while the robot stands
+    estimation: EstimationStatus | None  # None before the first control step
 
     @property
     def base_height(self) -> float:
@@ -153,11 +204,27 @@ class SimulationSession:
         self._intent: IntentFrame | None = None
         self._last_primary: Intent | None = None
         self._last_pose_time = -math.inf
+        sensors = SensorSuite(self._sim, config.sensors)
+        self._provider = StateProvider(
+            self._sim,
+            sensors,
+            StateEstimator(
+                config.estimation,
+                config.robot,
+                KinematicModel(model, self._sim.robot),
+                gravity=self._gravity,
+                # The estimate's world frame is where the robot starts.
+                start_position=self._sim.state().base_position,
+                imu_site=sensors.imu_site,
+            ),
+            config.estimation.state_source,
+        )
         self._loop = ControlLoop(
             self._sim,
             self._controller(config.control.mode),
             control_decimation(config.control.rate_hz, self._sim.timestep),
             observer=lambda _: self._monitor(),
+            sense=self._provider.sense,
         )
         self._recovery = RecoveryTracker()
         self._stepper = RealTimeStepper(self._sim.timestep, config.viewer.max_steps_per_frame)
@@ -210,6 +277,24 @@ class SimulationSession:
         """Manual walking command (keyboard, tests); overrides the operator's. None releases it."""
         self._manual_locomotion = command
         self._update_locomotion()
+
+    @property
+    def state_source(self) -> StateSource:
+        """What the controllers are given: the sensor-based estimate or ground truth."""
+        return self._provider.source
+
+    @state_source.setter
+    def state_source(self, value: StateSource) -> None:
+        self._provider.source = value
+        log.info("state source changed", extra=fields(source=value, sim_time=self._sim.time))
+
+    @property
+    def sensor_noise_scale(self) -> float:
+        return self._provider.sensors.noise_scale
+
+    @sensor_noise_scale.setter
+    def sensor_noise_scale(self, value: float) -> None:
+        self._provider.sensors.noise_scale = value
 
     @property
     def drive_envelope(self) -> EnvelopeConfig:
@@ -266,6 +351,7 @@ class SimulationSession:
     def reset(self) -> None:
         """Put the robot back in the standing posture, feet on the floor, at rest."""
         self._sim.reset(self._posture)
+        self._provider.reset()
         self._loop.reset()
         self._teleop.reset()
         self._teleop_result = None
@@ -427,6 +513,22 @@ class SimulationSession:
             teleop=self._teleop_status(state.joint_positions),
             drive_source=self._drive_source(),
             walking=output.walking if output else None,
+            estimation=self._estimation_status(),
+        )
+
+    def _estimation_status(self) -> EstimationStatus | None:
+        provider = self._provider
+        if provider.readings is None or provider.estimate is None or provider.truth is None:
+            return None
+        sensors = provider.sensors
+        return EstimationStatus(
+            source=provider.source,
+            noise_scale=sensors.noise_scale,
+            readings=provider.readings,
+            estimate=provider.estimate,
+            truth=provider.truth,
+            gyro_bias=provider.estimator.ekf.gyro_bias.copy(),
+            true_gyro_bias=sensors.noise_scale * sensors.gyro_bias,
         )
 
     def _drive_source(self) -> str:

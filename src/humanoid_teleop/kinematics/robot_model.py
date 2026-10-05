@@ -55,6 +55,80 @@ class KinematicModel:
         mujoco.mj_comPos(self._model, self._data)
         mujoco.mj_comVel(self._model, self._data)  # zero velocity: no Coriolis terms in rne
 
+    def set_motion(self, joint_velocities: FloatArray, base_angular_velocity: FloatArray) -> None:
+        """Joint and base angular velocity (base frame) for the posed model; the base
+        itself does not translate, so velocities below are relative to the base."""
+        qvel = self._data.qvel
+        qvel[:] = 0.0
+        base_dof = self._model.jnt_dofadr[self._model.body_jntadr[self._robot.base_body_id]]
+        qvel[base_dof + 3 : base_dof + 6] = base_angular_velocity
+        qvel[self._robot.dof_indices] = joint_velocities
+        mujoco.mj_comVel(self._model, self._data)
+        mujoco.mj_subtreeVel(self._model, self._data)
+
+    def center_of_mass(self) -> tuple[FloatArray, FloatArray]:
+        """Whole-robot COM relative to the base origin (world axes) and its velocity
+        relative to the base (after ``set_motion``)."""
+        base = self._robot.base_body_id
+        return (
+            self._data.subtree_com[base].copy(),
+            self._data.subtree_linvel[base].copy(),
+        )
+
+    def body_pose(self, body: int) -> tuple[FloatArray, FloatArray]:
+        """Origin position (relative to the base, world axes) and rotation matrix."""
+        return self._data.xpos[body].copy(), self._data.xmat[body].reshape(3, 3).copy()
+
+    def body_velocity(self, body: int) -> FloatArray:
+        """Linear velocity of ``body``'s origin relative to the base (world axes)."""
+        velocity = np.zeros(6)
+        mujoco.mj_objectVelocity(
+            self._model, self._data, mujoco.mjtObj.mjOBJ_BODY, body, velocity, 0
+        )
+        return velocity[3:].copy()
+
+    def site_id(self, name: str) -> int:
+        site = int(mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, name))
+        if site < 0:
+            raise ModelError(f"robot model has no site {name!r}")
+        return site
+
+    def site_motion(self, site: int) -> tuple[FloatArray, FloatArray]:
+        """A site's position and linear velocity, both relative to the base (world axes)."""
+        velocity = np.zeros(6)
+        mujoco.mj_objectVelocity(
+            self._model, self._data, mujoco.mjtObj.mjOBJ_SITE, site, velocity, 0
+        )
+        return self._data.site_xpos[site].copy(), velocity[3:].copy()
+
+    def sole_points(self, body: int) -> FloatArray:
+        """Lowest points of ``body``'s collision spheres (relative to the base) (N, 3)."""
+        model, data = self._model, self._data
+        spheres = [
+            g
+            for g in range(model.ngeom)
+            if model.geom_bodyid[g] == body
+            and (model.geom_contype[g] or model.geom_conaffinity[g])
+            and model.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE
+        ]
+        if not spheres:
+            raise ModelError(f"body {body} has no collision spheres")
+        points = np.array(data.geom_xpos[spheres], dtype=np.float64)
+        points[:, 2] -= model.geom_size[spheres, 0]
+        return points
+
+    def sole_height(self, body: int) -> float:
+        """Height of ``body``'s origin above the floor when its soles rest flat on it."""
+        model = self._model
+        lowest = [
+            float(model.geom_pos[g, 2] - model.geom_size[g, 0])
+            for g in range(model.ngeom)
+            if model.geom_bodyid[g] == body and model.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE
+        ]
+        if not lowest:
+            raise ModelError(f"body {body} has no collision spheres")
+        return -min(lowest)
+
     def point(self, body: int, offset: FloatArray, frame: int) -> FloatArray:
         """A point fixed in ``body`` (at ``offset``), expressed in ``frame``'s coordinates."""
         world = self._data.xpos[body] + self._data.xmat[body].reshape(3, 3) @ offset
