@@ -12,6 +12,7 @@ Every source yields RGB frames with two clocks:
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,7 +63,12 @@ class VideoSource(Protocol):
 
 
 class OpenCVVideoSource:
-    """A camera index, stream URL or video file read through OpenCV."""
+    """A camera index, stream URL or video file read through OpenCV.
+
+    A live source is read on its own thread and only the newest frame is kept:
+    whoever reads slower than the camera delivers (pose estimation on an old
+    webcam, say) gets the latest picture rather than an ever older backlog.
+    """
 
     def __init__(self, target: int | str, live: bool, loop: bool = False) -> None:
         self._capture = cv2.VideoCapture(target)
@@ -75,6 +81,7 @@ class OpenCVVideoSource:
         self._fps = fps if fps > 0.0 else None
         self._index = 0  # frames read so far, across loops: keeps timestamps increasing
         self._opened = time.monotonic()
+        self._grabber = _LatestFrameGrabber(self._capture, self._opened) if live else None
         log.info(
             "video source opened",
             extra=fields(source=target, live=live, fps=self._fps),
@@ -92,7 +99,14 @@ class OpenCVVideoSource:
     def frame_rate(self) -> float | None:
         return self._fps
 
+    @property
+    def dropped_frames(self) -> int:
+        """Live frames that were replaced before anyone read them."""
+        return self._grabber.dropped if self._grabber is not None else 0
+
     def read(self) -> VideoFrame | None:
+        if self._grabber is not None:
+            return self._grabber.next_frame()
         ok, frame = self._capture.read()
         if not ok and self._loop and self._index > 0:
             self._capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
@@ -112,7 +126,64 @@ class OpenCVVideoSource:
         return frames_read / self._fps
 
     def close(self) -> None:
+        if self._grabber is not None:
+            self._grabber.stop()
         self._capture.release()
+
+
+class _LatestFrameGrabber:
+    """Reads a live capture continuously on its own thread; keeps the newest frame."""
+
+    _WAIT_S = 5.0  # no frame for this long: the source has stalled
+
+    def __init__(self, capture: cv2.VideoCapture, opened: float) -> None:
+        self._capture = capture
+        self._opened = opened
+        self._condition = threading.Condition()
+        self._frame: VideoFrame | None = None
+        self._ended = False
+        self._stopping = False
+        self._count = 0
+        self.dropped = 0
+        self._thread = threading.Thread(target=self._run, name="video-grabber", daemon=True)
+        self._thread.start()
+
+    def next_frame(self) -> VideoFrame | None:
+        """The newest frame not yet returned; waits for one. None once the source ends."""
+        with self._condition:
+            if not self._condition.wait_for(
+                lambda: self._frame is not None or self._ended, self._WAIT_S
+            ):
+                raise SourceError(f"live source sent no frame for {self._WAIT_S:.0f} s")
+            frame, self._frame = self._frame, None
+            return frame
+
+    def stop(self) -> None:
+        with self._condition:
+            self._stopping = True
+        self._thread.join(timeout=2.0)
+
+    def _run(self) -> None:
+        while True:
+            with self._condition:
+                if self._stopping:
+                    break
+            ok, image = self._capture.read()
+            now = time.monotonic()
+            with self._condition:
+                if not ok:
+                    self._ended = True
+                    self._condition.notify_all()
+                    return
+                if self._frame is not None:
+                    self.dropped += 1
+                rgb = np.asarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), dtype=np.uint8)
+                self._frame = VideoFrame(self._count, now - self._opened, now, rgb)
+                self._count += 1
+                self._condition.notify_all()
+        with self._condition:
+            self._ended = True
+            self._condition.notify_all()
 
 
 class ImageSequenceSource:

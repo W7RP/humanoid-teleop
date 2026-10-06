@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import cv2
@@ -10,6 +11,7 @@ from humanoid_teleop.common.errors import SourceError
 from humanoid_teleop.perception.video_source import (
     ImageSequenceSource,
     OpenCVVideoSource,
+    _LatestFrameGrabber,
     open_video_source,
 )
 
@@ -66,3 +68,38 @@ def test_bad_sources_raise_source_error(spec: str) -> None:
 def test_empty_directory_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(SourceError, match="no images"):
         open_video_source(str(tmp_path), 30.0, loop=False)
+
+
+class _FakeCapture:
+    """Serves ``count`` frames (pixel value = frame number), then ends; or blocks."""
+
+    def __init__(self, count: int, block: threading.Event | None = None) -> None:
+        self._count, self._read, self._block = count, 0, block
+
+    def read(self) -> tuple[bool, np.ndarray | None]:
+        if self._block is not None:
+            self._block.wait()
+            return False, None
+        if self._read >= self._count:
+            return False, None
+        self._read += 1
+        return True, np.full((4, 4, 3), self._read - 1, dtype=np.uint8)
+
+
+def test_a_slow_reader_gets_the_newest_live_frame_not_a_backlog() -> None:
+    grabber = _LatestFrameGrabber(_FakeCapture(5), opened=0.0)  # type: ignore[arg-type]
+    grabber._thread.join(timeout=5.0)  # the camera has delivered everything
+    frame = grabber.next_frame()
+    assert frame is not None and frame.index == 4 and int(frame.image[0, 0, 0]) == 4
+    assert grabber.dropped == 4
+    assert grabber.next_frame() is None  # the source ended
+
+
+def test_a_stalled_live_source_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_LatestFrameGrabber, "_WAIT_S", 0.05)
+    release = threading.Event()
+    grabber = _LatestFrameGrabber(_FakeCapture(0, block=release), opened=0.0)  # type: ignore[arg-type]
+    with pytest.raises(SourceError, match="no frame"):
+        grabber.next_frame()
+    release.set()
+    grabber.stop()
