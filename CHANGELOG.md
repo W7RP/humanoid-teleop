@@ -14,6 +14,17 @@ and the git history).
 - Recording format version 1 (ADR 0001) with validation on load.
 - `PerceptionPipeline.restart` and a frame sink for recording raw poses.
 
+- `tools/webcam_bridge.py` and `scripts/webcam-bridge.sh`: stream a Windows
+  webcam to WSL (13 fps where usbipd gave 1-3).
+
+### Fixed
+- An operator facing away from the camera (|body yaw| > 75°) no longer reads
+  as a turn command; a squat video filmed from behind spun the robot.
+- Crouching suppresses turning and strafing as well as walking.
+- Live video sources keep only the newest frame instead of queueing, so a slow
+  pipeline no longer falls further and further behind the camera.
+- Dropdowns under WSLg: the app prefers Qt's X11 backend under WSL.
+
 ### Changed
 - Operator input is polled on control-period boundaries of a session-wide
   step count, so the result no longer depends on how `advance` is chunked.

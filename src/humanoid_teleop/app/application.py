@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import signal
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import mujoco
 import mujoco.viewer
@@ -25,6 +27,9 @@ from humanoid_teleop.perception.pose_estimator import fetch_model
 from humanoid_teleop.recording.recorder import SessionRecorder
 from humanoid_teleop.visualization.cameras import OffscreenRenderer, RendererFactory
 
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
 log = logging.getLogger(__name__)
 
 
@@ -34,6 +39,23 @@ def _renderer_factory(config: AppConfig) -> RendererFactory:
         return OffscreenRenderer(model, width, height, viewer.shadows, viewer.reflections)
 
     return make
+
+
+# WSLg's Wayland compositor misplaces Qt's popup windows: combo-box lists
+# opened behind the window and could not be reopened. Its X server handles
+# them; Qt needs the system package libxcb-cursor0 for that, and falls back
+# to Wayland without it. An explicit QT_QPA_PLATFORM always wins.
+_WSL_QT_PLATFORMS = "xcb;wayland"
+
+
+def _qt_application() -> QApplication:
+    from PySide6.QtWidgets import QApplication
+
+    if "WSL_DISTRO_NAME" in os.environ:
+        os.environ.setdefault("QT_QPA_PLATFORM", _WSL_QT_PLATFORMS)
+    app = QApplication(sys.argv[:1])
+    log.info("qt platform", extra=fields(platform=app.platformName()))
+    return app
 
 
 def new_recording_path(config: AppConfig) -> Path:
@@ -53,11 +75,9 @@ def run_sandbox(config: AppConfig, teleop: str | None = None, record: bool = Fal
     ``record``: record from the start; the recording is saved when the window closes.
     """
     # Imported here so headless commands never load Qt.
-    from PySide6.QtWidgets import QApplication
-
     from humanoid_teleop.visualization.ui.main_window import MainWindow
 
-    app = QApplication(sys.argv[:1])
+    app = _qt_application()
     # Ctrl+C in the terminal: a KeyboardInterrupt raised inside a Qt slot is
     # printed and swallowed, so quit explicitly. The handler runs on the next
     # Python callback, which the window's refresh timer provides.
@@ -111,11 +131,9 @@ def run_replay(
         )
         return 0 if result.exact else 1
 
-    from PySide6.QtWidgets import QApplication
-
     from humanoid_teleop.visualization.ui.main_window import MainWindow
 
-    app = QApplication(sys.argv[:1])
+    app = _qt_application()
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     replay = open_replay(
         directory, _renderer_factory(config), allow_model_mismatch=allow_model_mismatch
@@ -248,11 +266,10 @@ def run_native_viewer(config: AppConfig) -> int:
 
 def run_pose_viewer(config: AppConfig, source: str, filter_kind: FilterKind) -> int:
     """The human-pose window: source -> MediaPipe -> filter -> skeleton."""
-    from PySide6.QtWidgets import QApplication
 
     from humanoid_teleop.visualization.ui.pose_window import PoseWindow
 
-    app = QApplication(sys.argv[:1])
+    app = _qt_application()
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     pipeline = PerceptionPipeline(open_pose_source(source, config), config, filter_kind)
     runner = PerceptionRunner(pipeline)

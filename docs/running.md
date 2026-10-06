@@ -103,6 +103,14 @@ Rendering tests skip themselves if no OpenGL context can be created.
 
 ## Platform notes
 
+- **Dropdown lists under WSLg.** WSLg's Wayland compositor misplaces Qt's
+  popup windows: combo-box lists opened behind the window and could not be
+  reopened. Under WSL the app asks Qt for X11 first (`QT_QPA_PLATFORM=
+  "xcb;wayland"`, unless you set it), which needs `sudo apt install
+  libxcb-cursor0`; without that package Qt falls back to Wayland.
+- **Webcams.** See [perception.md](perception.md#webcams-under-wsl2): usbipd
+  works but is slow; a small bridge streams the camera from Windows instead.
+
 - **Rendering speed under WSLg.** The G1's 393k-triangle meshes make each
   render pass expensive through WSL's D3D12 driver: 53 ms per frame with
   shadows and floor reflections, 17 ms without. They are off by default
