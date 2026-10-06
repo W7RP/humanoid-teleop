@@ -31,6 +31,9 @@ intent:
   # Turning the shoulders steers (head yaw is looking, relative to the torso).
   turn:   {enter: 15.0, exit: 10.0, on_time: 0.3, off_time: 0.3}    # |body yaw|, deg
   turn_full_deg: 45.0       # body yaw giving the full yaw rate
+  # Beyond this the operator is side-on or facing away: no turn (a clip filmed
+  # from behind read as 140 deg and spun the robot in place).
+  turn_max_deg: 75.0
   max_yaw_rate: 0.8         # rad/s
   # Stepping sideways out of the calibrated neutral spot strafes. The offset is
   # measured in the image and normalized by torso length, so it doesn't depend

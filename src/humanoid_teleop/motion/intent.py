@@ -114,14 +114,16 @@ def _combine(
     look: bool,
     arms: dict[str, ArmIntent],
 ) -> set[Intent]:
-    """The active set. STOP overrides locomotion; crouching suppresses the gait."""
+    """The active set. STOP and crouching override all locomotion: a crouching
+    operator isn't asking to move, and the robot can't crouch while it steps."""
     active = {arm.intent for arm in arms.values() if arm.intent is not None}
+    still = stop or crouch
     flags = {
         Intent.STOP: stop,
-        Intent.WALK: gait is GaitMode.WALK and not (stop or crouch),
-        Intent.RUN: gait is GaitMode.RUN and not (stop or crouch),
-        Intent.TURN: turn and not stop,
-        Intent.STRAFE: strafe and not stop,
+        Intent.WALK: gait is GaitMode.WALK and not still,
+        Intent.RUN: gait is GaitMode.RUN and not still,
+        Intent.TURN: turn and not still,
+        Intent.STRAFE: strafe and not still,
         Intent.CROUCH: crouch,
         Intent.LOOK: look,
     }
@@ -200,7 +202,12 @@ class IntentRecognizer:
             self._gait_signal["right"].update(a.right_hip_flexion, time),
             a.torso_pitch,
         )
-        turn = self._turn.update(abs(math.degrees(body_yaw)), time)
+        # Turning is a twist of the shoulders. Far beyond that the operator is
+        # side-on or has their back to the camera (a video filmed from behind
+        # read as a 140 deg turn and spun the robot): not a command.
+        yaw_deg = abs(math.degrees(body_yaw))
+        facing_away = yaw_deg > c.turn_max_deg
+        turn = self._turn.update(0.0 if facing_away else yaw_deg, time)
         offset = smooth["offset"].update(self._lateral_offset(skeleton), time)
         strafe = self._strafe.update(abs(offset), time)
         # Arms raised for STOP are a gesture, not a point.
@@ -234,6 +241,8 @@ class IntentRecognizer:
             gait=GaitMode.STAND if stop or crouch else gait.mode,
         )
         notes = []
+        if facing_away:
+            notes.append(f"facing away from the camera ({yaw_deg:.0f} deg): turning ignored")
         if not gait.observable:
             notes.append("legs not visible: no gait")
         if self._neutral is None:

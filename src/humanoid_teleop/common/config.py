@@ -242,6 +242,7 @@ class IntentConfig:
     look: TriggerConfig  # |head yaw| (deg)
     turn: TriggerConfig  # |body yaw| (deg)
     turn_full_deg: float
+    turn_max_deg: float  # |body yaw| beyond this is facing away, not turning
     max_yaw_rate: float  # rad/s
     strafe: TriggerConfig  # |sideways offset| (torso lengths)
     strafe_full: float
@@ -631,6 +632,8 @@ def _validate_intent(intent: IntentConfig, gait: GaitConfig) -> None:
             raise ConfigError(f"intent.{name}: need exit <= enter and non-negative dwell times")
     if intent.turn_full_deg <= intent.turn.enter or intent.strafe_full <= intent.strafe.enter:
         raise ConfigError("intent turn_full_deg / strafe_full must exceed their enter thresholds")
+    if not intent.turn_full_deg < intent.turn_max_deg <= 180.0:
+        raise ConfigError("intent.turn_max_deg must be in (turn_full_deg, 180]")
     if intent.crouch_full_deg <= intent.crouch.exit:
         raise ConfigError("intent.crouch_full_deg must exceed crouch.exit")
     if intent.max_acceleration <= 0.0 or intent.max_yaw_acceleration <= 0.0:

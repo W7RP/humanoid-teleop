@@ -42,7 +42,7 @@ threshold.
 | CROUCH | both knees bent: the smaller knee flexion > 35° (exit 25°) | the robot lowers its stance, by up to 17 cm |
 | WALK | gait detector: alternating steps, cadence < 2.6 steps/s | forward velocity command |
 | RUN | gait detector: cadence ≥ 2.6 steps/s (exit 2.3) | faster forward velocity command |
-| TURN | shoulders turned away from the camera: \|body yaw\| > 15° (exit 10°) | yaw-rate command |
+| TURN | shoulders turned away from the camera: \|body yaw\| > 15° (exit 10°), up to 75° | yaw-rate command |
 | STRAFE | stepped sideways out of the calibrated neutral spot by > 0.35 torso lengths | lateral velocity command |
 | STOP | both wrists above the head (0.3 s) | zeroes every locomotion command at once |
 | IDLE | none of the above | |
@@ -53,7 +53,13 @@ LOOK). Interactions that matter:
 
 - STOP overrides all locomotion and suppresses the arm intents, since arms
   raised for STOP aren't a point.
-- Crouching suppresses the gait.
+- Crouching suppresses all locomotion: walking, turning and strafing. The
+  walking controller can't crouch while it steps, and a crouching operator
+  isn't asking to move.
+- A body yaw beyond 75° means the operator is side-on or has their back to
+  the camera, not that they are steering. A squat video filmed from behind
+  read as a 140° turn and spun the robot in place until it fell; now the
+  panel notes "facing away" and nothing turns.
 
 **Turning versus looking.** Head yaw is measured relative to the torso, and
 body yaw relative to the camera. Turning the whole upper body therefore

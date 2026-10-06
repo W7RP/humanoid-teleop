@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -11,19 +12,23 @@ from humanoid_teleop.common.config import AppConfig
 from humanoid_teleop.common.types import GaitMode
 from humanoid_teleop.motion.intent import Intent, IntentFrame, IntentRecognizer
 from humanoid_teleop.motion.normalization import build_skeleton
-from humanoid_teleop.perception.synthetic import MOTIONS, render_pose
+from humanoid_teleop.perception.synthetic import MOTIONS, SyntheticBodyPose, render_pose
 from humanoid_teleop.visualization.ui.intent_format import intent_rows
 
 RATE = 30.0
 
 
-def _run(config: AppConfig, segments: list[tuple[str, float]]) -> list[IntentFrame]:
+Motion = Callable[[float], SyntheticBodyPose]
+
+
+def _run(config: AppConfig, segments: list[tuple[str | Motion, float]]) -> list[IntentFrame]:
     """Feed motions back to back (each from its own t = 0) through skeleton and recognizer."""
     recognizer = IntentRecognizer(config.intent, config.gait, 0.5)
     frames, previous, t = [], None, 0.0
     for motion, seconds in segments:
+        body = MOTIONS[motion] if isinstance(motion, str) else motion
         for k in range(round(seconds * RATE)):
-            pose = render_pose(MOTIONS[motion](k / RATE), config.synthetic, t)
+            pose = render_pose(body(k / RATE), config.synthetic, t)
             previous = build_skeleton(pose, config.skeleton, 0.5, previous)
             frames.append(recognizer.update(previous, t))
             t += 1.0 / RATE
@@ -125,3 +130,35 @@ def test_intent_rows_keep_a_fixed_layout(config: AppConfig) -> None:
     titles = {tuple(r[0] for r in intent_rows(f, False)) for f in (frames[0], frames[-1])}
     titles.add(tuple(r[0] for r in intent_rows(None, False)))
     assert len(titles) == 1
+
+
+def _turned(degrees: float, knees: float = 0.0) -> Motion:
+    """Standing still with the whole body turned from the camera, knees bent ``knees`` deg."""
+
+    def pose(t: float) -> SyntheticBodyPose:
+        bend = math.radians(knees)
+        return SyntheticBodyPose(
+            body_yaw=math.radians(degrees),
+            left_hip_flexion=bend / 2,
+            right_hip_flexion=bend / 2,
+            left_knee_flexion=bend,
+            right_knee_flexion=bend,
+        )
+
+    return pose
+
+
+def test_an_operator_facing_away_is_not_turning(config: AppConfig) -> None:
+    """Filmed from behind, the body reads as turned ~140 deg: not a steering gesture."""
+    final = _run(config, [("idle", 1.5), (_turned(140.0), 2.0)])[-1]
+    assert Intent.TURN not in final.active
+    assert final.command.yaw_rate == 0.0
+    assert "facing away" in " ".join(final.notes)
+    # A real turn of the shoulders still steers.
+    assert Intent.TURN in _run(config, [("idle", 1.5), (_turned(35.0), 2.0)])[-1].active
+
+
+def test_crouching_stops_every_locomotion_command(config: AppConfig) -> None:
+    final = _run(config, [("idle", 1.5), (_turned(35.0, knees=90.0), 2.0)])[-1]
+    assert Intent.CROUCH in final.active and Intent.TURN not in final.active
+    assert final.command.yaw_rate == 0.0 and final.command.lateral_velocity == 0.0
