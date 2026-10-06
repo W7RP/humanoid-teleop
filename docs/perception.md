@@ -190,8 +190,30 @@ usbipd attach --wsl --busid <BUSID>
 ```
 
 Then, in WSL, `ls /dev/video*` should list the camera, and
-`python -m humanoid_teleop pose --source webcam:0` uses it. A built-in laptop
-camera that isn't on USB can't be forwarded this way.
+`python -m humanoid_teleop pose --source webcam:0` uses it (your user needs to
+be in the `video` group). A built-in laptop camera that isn't on USB can't be
+forwarded this way.
+
+This works but is slow. A Microsoft LifeCam VX-5000 gave 1–3 fps through
+usbipd at any resolution and exposure, against 16 fps on Windows: usbipd
+forwards a webcam's isochronous transfers poorly. The faster route is to
+capture on Windows and stream to WSL:
+
+```bash
+py.exe -m pip install --user opencv-python   # once, Windows Python
+scripts/webcam-bridge.sh                     # prints the stream URL
+uv run python -m humanoid_teleop sandbox --teleop http://172.31.176.1:8090/stream
+```
+
+`tools/webcam_bridge.py` captures with Media Foundation (DirectShow gave
+4 fps) and serves MJPEG only on the Windows side of the WSL network. Through
+it the same camera reached 13 fps in WSL and the pose pipeline ran at
+12.7 fps. Two Windows settings get in the way: an app holding the camera
+(Discord did), and "Let desktop apps access your camera" being off.
+
+Live sources are read on their own thread and only the newest frame is kept,
+so a pipeline slower than the camera works on the latest picture instead of
+falling further behind.
 
 ## Limitations
 
@@ -207,6 +229,6 @@ camera that isn't on USB can't be forwarded this way.
 - **No calibration yet.** Head pitch is relative to the ear→nose line, which
   is not level for most people; the intent layer will need a neutral-pose
   calibration.
-- **Not tested with a live camera.** The live path (`webcam:N`, stream URLs)
-  shares its code with files but has not yet run against a real camera in this
-  environment.
+- **Live latency unmeasured.** The live path has run against a real camera
+  (above), but the end-to-end delay from the operator's motion to the robot's
+  hasn't been measured.
