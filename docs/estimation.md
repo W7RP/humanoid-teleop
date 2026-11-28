@@ -135,9 +135,10 @@ the envelope over seeds 0–7
 
 The full scenario on ground truth survives 32 of 32 seeds even with 0.5 mm
 of operator landmark noise added, so the falls come from the estimate:
-turning is where its heading and velocity errors matter most. The
-scenario's integration test uses seed 0 and passes on one CPU and fails on
-another, since a different rounding acts like a different seed.
+turning is where its heading and velocity errors matter most. On the
+estimate with seed 0, the scenario's integration test passed on one CPU and
+fell on another, since a different rounding acts like a different seed; the
+test now runs on the true state and checks intent driving locomotion.
 
 ## What tuning found
 

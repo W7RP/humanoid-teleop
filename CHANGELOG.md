@@ -41,8 +41,6 @@ and the git history).
 - README: the live webcam path has run against a real camera.
 - README and estimation docs: walking on the estimate survives 120 of 152
   one-minute runs over 8 seeds, not the 18 of 19 that seed 0 alone gives.
-
-### Known issues
-- `test_walking_in_place_walks_the_robot_and_stopping_stands_it` runs on the
-  estimate with seed 0 and falls at about 43 s on GitHub's runners, while
-  passing locally: the full scenario survives only 3 of 8 seeds on the estimate.
+- The full-scenario walking integration test runs on the true state. On the
+  estimate it passed locally and fell at about 43 s on GitHub's runners: the
+  scenario survives only 3 of 8 seeds there, which the seed sweep documents.
