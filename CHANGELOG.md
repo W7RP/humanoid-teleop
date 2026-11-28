@@ -19,6 +19,8 @@ and the git history).
 - `render` command: a teleoperated run saved as video, robot view with the
   operator inset; the README's demo clip.
 - README: the demo clip and a results summary.
+- GitHub Actions CI running `scripts/check.sh`, with software OpenGL so the
+  rendering tests run.
 
 ### Fixed
 - An operator facing away from the camera (|body yaw| > 75°) no longer reads

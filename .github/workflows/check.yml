@@ -1,0 +1,44 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Software OpenGL, so the rendering tests run instead of skipping.
+      MUJOCO_GL: osmesa
+      PYOPENGL_PLATFORM: osmesa
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries for Qt (offscreen) and OSMesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libosmesa6 libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+          enable-cache: true
+
+      - run: uv sync --locked
+
+      - name: Cache the MediaPipe pose model
+        uses: actions/cache@v4
+        with:
+          path: models/mediapipe
+          key: mediapipe-${{ hashFiles('config/default.yaml') }}
+
+      # Downloads the model only if the cache missed; it checks the SHA-256 either way.
+      - run: uv run python -m humanoid_teleop fetch-models
+
+      - run: scripts/check.sh

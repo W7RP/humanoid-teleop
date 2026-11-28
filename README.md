@@ -93,7 +93,8 @@ teleports the robot into a pose.
 - **Front end:** PySide6. The window draws frames and forwards clicks and
   contains no robotics logic.
 - **Engineering:** typed YAML config with no defaults hidden in code, strict
-  mypy, Ruff, and a pytest suite that needs no webcam or display.
+  mypy, Ruff, and a pytest suite that needs no webcam or display. CI runs
+  all of it (`scripts/check.sh`) on every push to `main`.
 
 The design is described in [docs/architecture.md](docs/architecture.md).
 
