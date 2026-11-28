@@ -138,6 +138,34 @@ def _fmt(values: tuple[float, float, float] | None) -> str:
     return "—" if values is None else " / ".join(f"{v:+.2f}" for v in values)
 
 
+def _seed_sweep(
+    config: AppConfig, cases: list[Case], duration: float, seeds: int, workers: int | None
+) -> int:
+    """Survival per case over sensor-noise seeds: one seed's result can be luck.
+
+    Walking on the estimate is chaotic near its limits, so a different noise
+    sequence (or a different CPU's rounding) can turn a survival into a fall.
+    """
+    configs = [
+        dataclasses.replace(config, sensors=dataclasses.replace(config.sensors, seed=seed))
+        for seed in range(seeds)
+    ]
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            (case.name, seed): pool.submit(run_case, seeded, case, duration)
+            for case in cases
+            for seed, seeded in enumerate(configs)
+        }
+        survived = {key: future.result().survived for key, future in futures.items()}
+    print(f"| case | survived (of {seeds} seeds) |")
+    print("|---|---|")
+    for case in cases:
+        print(f"| {case.name} | {sum(survived[case.name, seed] for seed in range(seeds))} |")
+    total = sum(survived.values())
+    print(f"\n{total}/{len(survived)} case-runs survived {duration:g} s")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path)
@@ -152,7 +180,17 @@ def main(argv: list[str] | None = None) -> int:
         help="what the controllers see (default: estimation.state_source)",
     )
     parser.add_argument("--output", type=Path, help="write a CSV of the results")
+    parser.add_argument(
+        "--seeds",
+        type=int,
+        default=1,
+        help="run every case with sensor-noise seeds 0..N-1 and report survival counts",
+    )
     args = parser.parse_args(argv)
+    if args.seeds < 1:
+        parser.error("--seeds must be at least 1")
+    if args.seeds > 1 and args.output:
+        parser.error("--output writes single-seed results; drop --seeds")
     logging.disable(logging.WARNING)
 
     config = load_config(args.config)
@@ -165,6 +203,8 @@ def main(argv: list[str] | None = None) -> int:
         locomotion = dataclasses.replace(config.locomotion, envelope=UNLIMITED)
         config = dataclasses.replace(config, locomotion=locomotion)
     cases = _cases(not args.operators_only, not args.commands_only)
+    if args.seeds > 1:
+        return _seed_sweep(config, cases, args.duration, args.seeds, args.workers)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         futures = [pool.submit(run_case, config, case, args.duration) for case in cases]
         results = [future.result() for future in futures]

@@ -118,6 +118,27 @@ is the reproducible check. Both failures involve walking while
 turning. On the walking envelope experiment, the estimate survives 18 of 19
 cases for 60 s; the one fall is walking backward at 53 s.
 
+**One seed is luck.** All of the above uses sensor-noise seed 0. Repeating
+the envelope over seeds 0–7
+(`walking_envelope --duration 60 --state-source estimated --seeds 8`, about
+7 min with 16 workers) shows seed 0 was the best of the eight:
+
+| Cases | Survived 60 s, of 8 seeds |
+|---|---|
+| straight forward, sideways, diagonal, slow turn (0.15 rad/s), operator walk | 8 each |
+| backward 0.15 m/s, operator strafe | 7 each |
+| turn in place 0.3 rad/s (left / right) | 6 / 5 |
+| forward 0.1 m/s while turning 0.2 / -0.3 rad/s | 5 / 3 |
+| clamped command, operator run, operator turn | 4 each |
+| operator: full scenario | 3 |
+| all | 120 of 152 |
+
+The full scenario on ground truth survives 32 of 32 seeds even with 0.5 mm
+of operator landmark noise added, so the falls come from the estimate:
+turning is where its heading and velocity errors matter most. The
+scenario's integration test uses seed 0 and passes on one CPU and fails on
+another, since a different rounding acts like a different seed.
+
 ## What tuning found
 
 | Symptom | Cause | Fix |

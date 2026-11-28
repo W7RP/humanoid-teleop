@@ -21,6 +21,7 @@ and the git history).
 - README: the demo clip and a results summary.
 - GitHub Actions CI running `scripts/check.sh`, with software OpenGL so the
   rendering tests run.
+- `walking_envelope --seeds N`: survival per case over sensor-noise seeds.
 
 ### Fixed
 - An operator facing away from the camera (|body yaw| > 75°) no longer reads
@@ -38,3 +39,10 @@ and the git history).
 - Docs say that the 22- and 26-case hard walking batteries were run ad hoc and
   are not in the repository; the walking envelope is the reproducible check.
 - README: the live webcam path has run against a real camera.
+- README and estimation docs: walking on the estimate survives 120 of 152
+  one-minute runs over 8 seeds, not the 18 of 19 that seed 0 alone gives.
+
+### Known issues
+- `test_walking_in_place_walks_the_robot_and_stopping_stands_it` runs on the
+  estimate with seed 0 and falls at about 43 s on GitHub's runners, while
+  passing locally: the full scenario survives only 3 of 8 seeds on the estimate.

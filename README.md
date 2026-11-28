@@ -19,7 +19,7 @@ links to how it was measured.
 | What | Result |
 |---|---|
 | Hand tracking, upper-body teleoperation on synthetic operators | 3–6 mm median, 32 mm on a brisk arm swing ([retargeting](docs/retargeting.md)) |
-| Walking: 19 commands and operator motions, 60 s each | none fell; 18 of 19 with the controllers on the EKF's estimate instead of ground truth ([locomotion](docs/locomotion.md), [estimation](docs/estimation.md)) |
+| Walking: 19 commands and operator motions, 60 s each | none fell on ground truth. On the EKF's estimate, 120 of 152 runs (each case with 8 sensor-noise seeds) survive: straight walking almost always, turning and running in 3–6 of 8 ([locomotion](docs/locomotion.md), [estimation](docs/estimation.md)) |
 | Largest recoverable 100 ms push, capture-point balance vs stiff joint PD | 89 vs 56 N forward, 66 vs 38 N backward ([experiments](docs/experiments.md)) |
 | State estimate from noisy encoders, IMU and foot force sensors | standing: 0.12° tilt, 1 mm, 4 mm/s; after walking 2–3 m: up to 9 cm drift ([estimation](docs/estimation.md)) |
 | Intent recognition on a labelled 58 s scripted operator | every settled frame right with clean or moderately noisy landmarks; pointing breaks at 30 mm noise ([intent](docs/intent.md)) |
@@ -141,11 +141,13 @@ sensors. An extended Kalman filter rebuilds its state from them, and the
 balance and walking controllers run on that estimate unchanged. Standing,
 the estimate is within 0.12° of tilt, 1 mm of position and 4 mm/s of
 velocity. Walking 2–3 m, it drifts up to 9 cm and stays within 0.2° of
-tilt. On the walking-envelope experiment (19 commands and operator motions,
-60 s each) it survives 18; the one fall is walking backward, at 53 s. On a
-harder hand-picked set of 22 cases (run ad hoc while tuning, not scripted in
-this repository) it survives 20, against 22 on ground truth. Both of those
-losses involve turning.
+tilt. Walking on it is less robust than on ground truth, and a single run
+hides how much: the walking-envelope experiment (19 commands and operator
+motions, 60 s each) survives 18 of 19 with the default sensor-noise seed,
+but 120 of 152 over 8 seeds. Straight walking holds in almost every run;
+turning at 0.2–0.3 rad/s, running and the full scripted scenario fall in
+2–5 of 8. A different CPU's rounding acts like a different seed, which is
+how CI found it.
 
 Almost every first version failed instructively:
 
@@ -421,8 +423,9 @@ notes (including WSL and ROS environment quirks) are in
   poses while walking can tip the robot over.
 - Controllers run on an estimate from simulated sensors, which drifts in
   heading and position as the feet slip. It assumes flat ground at z = 0.
-  Walking while turning is less robust on it than on ground truth, and walking
-  fails at 3× sensor noise.
+  Walking while turning or running falls in a quarter to half of one-minute
+  runs on it (depending on the noise seed), against none on ground truth, and
+  walking fails at 3× sensor noise.
 - The motor model is a linear torque-speed curve with an assumed knee. There
   are no current dynamics or gearbox friction.
 - The 29-DOF G1 has rigid hands, and its feet touch the ground through eight
