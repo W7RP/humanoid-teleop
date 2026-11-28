@@ -19,11 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: System libraries for Qt (offscreen) and OSMesa
+      # MediaPipe loads libGLESv2 even when it runs on the CPU.
+      - name: System libraries for Qt (offscreen), OSMesa and MediaPipe
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libosmesa6 libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+            libosmesa6 libgl1 libegl1 libgles2 libxkbcommon0 libfontconfig1 libdbus-1-3
 
       - uses: astral-sh/setup-uv@v6
         with:
