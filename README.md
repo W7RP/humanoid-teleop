@@ -4,7 +4,27 @@ A simulated humanoid robot that a person controls with their body. A camera
 watches the operator, and the robot works out what they *mean*: look over
 there, point at that, walk forward. It then does it under real physics.
 
-![The sandbox mid-recovery: a 55 N backward push has saturated the centre of pressure at the heels](docs/images/sandbox_balance.png)
+![A scripted operator (inset) points, crouches, walks and turns; the robot follows under torque control](docs/images/demo.gif)
+
+The operator in this clip is the synthetic stick figure the tests use (see
+[Running it](#running-it)). The clip is
+`python -m humanoid_teleop render --teleop synthetic:scenario --duration 58`
+cut down to five segments.
+
+## Results
+
+All in simulation, measured against the simulator's ground truth. Each
+links to how it was measured.
+
+| What | Result |
+|---|---|
+| Hand tracking, upper-body teleoperation on synthetic operators | 3–6 mm median, 32 mm on a brisk arm swing ([retargeting](docs/retargeting.md)) |
+| Walking: 19 commands and operator motions, 60 s each | none fell; 18 of 19 with the controllers on the EKF's estimate instead of ground truth ([locomotion](docs/locomotion.md), [estimation](docs/estimation.md)) |
+| Largest recoverable 100 ms push, capture-point balance vs stiff joint PD | 89 vs 56 N forward, 66 vs 38 N backward ([experiments](docs/experiments.md)) |
+| State estimate from noisy encoders, IMU and foot force sensors | standing: 0.12° tilt, 1 mm, 4 mm/s; after walking 2–3 m: up to 9 cm drift ([estimation](docs/estimation.md)) |
+| Intent recognition on a labelled 58 s scripted operator | every settled frame right with clean or moderately noisy landmarks; pointing breaks at 30 mm noise ([intent](docs/intent.md)) |
+| Recording and replay | bit-exact, live sessions included ([recording](docs/recording.md)) |
+| Speed | 1.8× real time headless, pure Python |
 
 ## Why it's built this way
 
@@ -120,8 +140,11 @@ sensors. An extended Kalman filter rebuilds its state from them, and the
 balance and walking controllers run on that estimate unchanged. Standing,
 the estimate is within 0.12° of tilt, 1 mm of position and 4 mm/s of
 velocity. Walking 2–3 m, it drifts up to 9 cm and stays within 0.2° of
-tilt. On the 22 hard walking cases of Milestone 6 it survives 20, against 22
-on ground truth. Both losses involve turning.
+tilt. On the walking-envelope experiment (19 commands and operator motions,
+60 s each) it survives 18; the one fall is walking backward, at 53 s. On a
+harder hand-picked set of 22 cases (run ad hoc while tuning, not scripted in
+this repository) it survives 20, against 22 on ground truth. Both of those
+losses involve turning.
 
 Almost every first version failed instructively:
 
@@ -304,6 +327,8 @@ from 5° to over 70° and back.
 
 ## What Milestone 2 showed
 
+![The sandbox mid-recovery: a 55 N backward push has saturated the centre of pressure at the heels](docs/images/sandbox_balance.png)
+
 The robot stands under three interchangeable controllers. The question was
 how much a real balance controller buys over just holding every joint stiff.
 
@@ -317,8 +342,9 @@ Forward, the balance controller reaches 96 % of the theoretical limit for an
 ankle-only strategy, m·ω·d ≈ 9.3 N·s. Sideways it adds little, and it can't
 add much: each foot is 6 cm wide, so ankle roll barely moves the centre of
 pressure, and the stance width does most of the work. (Re-measured in
-Milestone 6, after a fix gave the feet the configured friction.) Backward is 25 % short of theory, which I
-haven't fully explained (see [docs/experiments.md](docs/experiments.md)).
+Milestone 6, after a fix gave the feet the configured friction.) Backward is
+25 % short of theory, which I haven't fully explained (see
+[docs/experiments.md](docs/experiments.md)).
 
 The controller also predicts falls. Once the capture point leaves the support
 polygon it reports FALLING, about 0.6 s before the body actually falls. A
@@ -383,8 +409,9 @@ notes (including WSL and ROS environment quirks) are in
 - Teleoperation drives arms and waist only: no hand orientation or grasping,
   and no head pitch (the G1 has no neck).
 - Perception tracks one person, and depth (toward or away from the camera) is
-  its least reliable axis. The live webcam path hasn't run against a real
-  camera yet: WSL needs usbipd to see one.
+  its least reliable axis. The live path has run against a real webcam
+  (streamed from Windows into WSL at 13 fps), but its end-to-end latency
+  hasn't been measured.
 - Standing balance uses ankle torques only: no hip strategy, and a push
   while standing isn't answered with a step. Stepping exists only while
   walking.

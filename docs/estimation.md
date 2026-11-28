@@ -110,9 +110,11 @@ are the estimator's model, not the noise. At 3×, standing and pushes still
 hold (0.37° tilt), but every walking case falls within 6–9 s. Contact flags
 then agree only 85–88 % of the time.
 
-**Closed loop on the hard cases.** On the 22-case battery from Milestone 6
-(turns with arm swing, running, phase-shifted starts, the full scenario), the
-estimate survives 20 and ground truth 22. Both failures involve walking while
+**Closed loop on the hard cases.** On 22 hard cases picked from the
+Milestone 6 tuning (turns with arm swing, running, phase-shifted starts, the
+full scenario), the estimate survives 20 and ground truth 22. These were run
+ad hoc and are not scripted in this repository; the walking envelope below
+is the reproducible check. Both failures involve walking while
 turning. On the walking envelope experiment, the estimate survives 18 of 19
 cases for 60 s; the one fall is walking backward at 53 s.
 

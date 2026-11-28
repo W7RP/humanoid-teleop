@@ -113,7 +113,8 @@ sidestepping by 30 %. The table is in
 parameter change could flip a case from falling at 8 s to surviving 60 s and
 back. The gains were therefore compared on a fixed battery of 26 hard cases
 (turns with arm swing, arm motions, starts at different phases), not on any
-single run. DCM gain 2 with foot-placement gain 0.7 survived 24 of the 26,
+single run. The battery was run ad hoc and is not scripted in this
+repository. DCM gain 2 with foot-placement gain 0.7 survived 24 of the 26,
 against 19 for the previous 3 and 0.5. The two failures are large
 asymmetric arm poses while walking.
 

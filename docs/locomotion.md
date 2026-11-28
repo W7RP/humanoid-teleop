@@ -184,7 +184,7 @@ made a prototype walk; the second made it survive an operator.
 | … and still spun them | the arm pump: about 6 rad/s at 3 steps/s | a 2 rad/s cap on the upper body while walking |
 | Every turn command fell within 7–36 s, except a lucky 0.3 rad/s | a stance foot that slipped 10–20° in yaw was still assumed to be where it landed, so the pelvis lagged by the slip. The swing hip twisted to make up for it and slipped the stance foot further | stance feet at their measured yaw (measured position as well made it worse) |
 | Turning with an operator's arm swing fell after 5–12 s | the operator's arms swing at 0.9 Hz and the robot strides at 0.83 Hz. They drift through every phase relation, and some push the turn over | a 0.5 s low-pass on the upper body while walking |
-| Failures came and went with every parameter change | walking near the edge is chaotic: one case is luck | a fixed 26-case battery of turns, arm motions and start offsets. DCM gain 3 → 2 and placement gain 0.5 → 0.7 took it from 19 to 24 of 26 |
+| Failures came and went with every parameter change | walking near the edge is chaotic: one case is luck | a fixed 26-case battery of turns, arm motions and start offsets (run ad hoc, not scripted in this repository). DCM gain 3 → 2 and placement gain 0.5 → 0.7 took it from 19 to 24 of 26 |
 
 Tried and dropped: a flat-foot ankle correction (worse), torsional friction and
 elliptic friction cones (worse), MuJoCo's no-slip solver (no change), a stiffer

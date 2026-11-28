@@ -18,6 +18,7 @@ and the git history).
   webcam to WSL (13 fps where usbipd gave 1-3).
 - `render` command: a teleoperated run saved as video, robot view with the
   operator inset; the README's demo clip.
+- README: the demo clip and a results summary.
 
 ### Fixed
 - An operator facing away from the camera (|body yaw| > 75°) no longer reads
@@ -32,3 +33,6 @@ and the git history).
   step count, so the result no longer depends on how `advance` is chunked.
 - A session reset now resets every cached controller, not only the active one.
 - `TeleopInput.poll` takes the step as well as the simulation time.
+- Docs say that the 22- and 26-case hard walking batteries were run ad hoc and
+  are not in the repository; the walking envelope is the reproducible check.
+- README: the live webcam path has run against a real camera.
