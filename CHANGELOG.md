@@ -16,6 +16,8 @@ and the git history).
 
 - `tools/webcam_bridge.py` and `scripts/webcam-bridge.sh`: stream a Windows
   webcam to WSL (13 fps where usbipd gave 1-3).
+- `render` command: a teleoperated run saved as video, robot view with the
+  operator inset; the README's demo clip.
 
 ### Fixed
 - An operator facing away from the camera (|body yaw| > 75°) no longer reads

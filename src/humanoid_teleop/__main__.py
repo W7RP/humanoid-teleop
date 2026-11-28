@@ -68,6 +68,15 @@ def _parser() -> argparse.ArgumentParser:
         "--view", choices=("third", "first"), default="third", help="observer or head camera"
     )
     snapshot.add_argument("--output", type=Path, required=True)
+
+    render = commands.add_parser(
+        "render", help="teleoperate from a source and save the observer view as a video"
+    )
+    render.add_argument("--teleop", metavar="SOURCE", required=True, help=teleop_help)
+    render.add_argument("--duration", type=float, required=True, help="sim seconds of video")
+    render.add_argument("--start", type=float, default=0.0, help="sim seconds to run first")
+    render.add_argument("--fps", type=float, default=30.0, help="video frame rate")
+    render.add_argument("--output", type=Path, required=True, help="an .mp4 path")
     return parser
 
 
@@ -115,6 +124,9 @@ def _dispatch(command: str, config: AppConfig, args: argparse.Namespace) -> int:
         "pose": lambda: _run_pose(config, args),
         "fetch-models": lambda: application.fetch_models(config),
         "snapshot": lambda: application.run_snapshot(config, args.time, args.output, args.view),
+        "render": lambda: application.run_render(
+            config, args.teleop, args.duration, args.output, fps=args.fps, start=args.start
+        ),
     }
     return handlers[command]()
 

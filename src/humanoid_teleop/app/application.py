@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import cv2
 import mujoco
 import mujoco.viewer
 
@@ -23,9 +24,13 @@ from humanoid_teleop.app.teleop_input import SimClockTeleopInput, ThreadedTeleop
 from humanoid_teleop.common.config import AppConfig, FilterKind
 from humanoid_teleop.common.errors import RenderingUnavailableError
 from humanoid_teleop.common.logging import fields
+from humanoid_teleop.motion.intent import PRIORITY
 from humanoid_teleop.perception.pose_estimator import fetch_model
+from humanoid_teleop.perception.video_source import RgbImage
 from humanoid_teleop.recording.recorder import SessionRecorder
 from humanoid_teleop.visualization.cameras import OffscreenRenderer, RendererFactory
+from humanoid_teleop.visualization.pose_overlay import blank_canvas, draw_pose
+from humanoid_teleop.visualization.video_frame import compose_frame
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -238,6 +243,58 @@ def run_snapshot(config: AppConfig, sim_time: float, output: Path, view: str = "
         return 1
     log.info("snapshot written", extra=fields(path=output, sim_time=sim.time))
     return 0
+
+
+def run_render(
+    config: AppConfig, teleop: str, duration: float, output: Path, *, fps: float, start: float
+) -> int:
+    """Teleoperate from ``teleop`` and write the observer view, operator inset, to a video.
+
+    The pose source is stepped in simulated time, as in ``headless``, so the
+    same source gives the same video on every run. Frames are taken every
+    1/``fps`` simulated seconds from ``start`` to ``start + duration``. The
+    file is MPEG-4 Part 2, the encoder OpenCV ships with; browsers need it
+    converted to H.264.
+    """
+    session = SimulationSession(config, renderer_factory=_renderer_factory(config))
+    pipeline = PerceptionPipeline(open_pose_source(teleop, config), config, config.filter.kind)
+    session.attach_teleop(SimClockTeleopInput(pipeline))
+    viewer = config.viewer
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(
+        str(output), cv2.VideoWriter.fourcc(*"mp4v"), fps, (viewer.width, viewer.height)
+    )
+    try:
+        if not writer.isOpened():
+            log.error("could not open the video for writing", extra=fields(path=output))
+            return 1
+        timestep = session.simulation.timestep
+        for index in range(round(duration * fps)):
+            target_step = round((start + index / fps) / timestep)
+            session.advance(target_step - session.step)
+            frame = _video_frame(session, config.perception.landmark_confidence_threshold)
+            writer.write(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+    finally:
+        writer.release()
+        session.close()
+    log.info("video written", extra=fields(path=output, frames=round(duration * fps), fps=fps))
+    return 0
+
+
+def _video_frame(session: SimulationSession, pose_threshold: float) -> RgbImage:
+    robot = session.render_third_person()
+    if robot is None:
+        raise RenderingUnavailableError("render session has no renderer")
+    teleop = session.status().teleop
+    if teleop is None or teleop.perception is None:
+        return compose_frame(robot, None, "operator: waiting for a pose")
+    perception = teleop.perception
+    sample = perception.sample.frame
+    image = sample.image if sample is not None else blank_canvas(*perception.raw.image_size)
+    intents = teleop.intent.active if teleop.intent is not None else frozenset()
+    names = [intent.value for intent in PRIORITY if intent in intents] or ["IDLE"]
+    label = "operator: " + " + ".join(names)
+    return compose_frame(robot, draw_pose(image, perception.filtered, pose_threshold), label)
 
 
 def run_native_viewer(config: AppConfig) -> int:

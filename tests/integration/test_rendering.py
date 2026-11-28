@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
+import cv2
 import mujoco
 import numpy as np
 import pytest
 
+from humanoid_teleop.__main__ import main
 from humanoid_teleop.app.session import SimulationSession
 from humanoid_teleop.common.config import AppConfig
 from humanoid_teleop.common.errors import RenderingUnavailableError
@@ -101,6 +104,25 @@ def test_session_renders_both_views_at_their_configured_sizes(config: AppConfig)
         assert not np.array_equal(third, full)  # a different camera
     finally:
         session.close()
+
+
+def test_render_writes_one_frame_per_period_at_the_viewer_size(
+    renderer: OffscreenRenderer, config: AppConfig, tmp_path: Path
+) -> None:
+    output = tmp_path / "clip.mp4"
+    argv = ["render", "--teleop", "synthetic:wave", "--duration", "0.5", "--fps", "10"]
+    assert main([*argv, "--start", "0.2", "--output", str(output)]) == 0
+
+    video = cv2.VideoCapture(str(output))
+    try:
+        frames = []
+        while (read := video.read())[0]:
+            frames.append(read[1])
+    finally:
+        video.release()
+    assert len(frames) == 5
+    assert frames[0].shape == (config.viewer.height, config.viewer.width, 3)
+    assert not np.array_equal(frames[0], frames[-1])  # the robot's arm moved
 
 
 def test_session_without_a_renderer_has_no_views(config: AppConfig) -> None:

@@ -35,6 +35,7 @@ All commands take `--config path/to/config.yaml` (default
 | `uv run python -m humanoid_teleop sandbox --record` / `headless --record` | Record the session (saved under `recordings/` when the window closes or the run ends); see [recording.md](recording.md) |
 | `uv run python -m humanoid_teleop replay DIR [--headless]` | Play a recording back in the sandbox, or headless as a check (exit 0 only if it reproduces exactly) |
 | `uv run python -m humanoid_teleop snapshot --time 1.0 --output out.png [--view first]` | Simulates to the given time and saves the third-person view, or with `--view first` the robot's head camera |
+| `uv run python -m humanoid_teleop render --teleop SOURCE --duration 58 --output out.mp4 [--start S] [--fps 30]` | No window: teleoperates from the source in simulated time and saves the third-person view with the operator inset and active intents, as MPEG-4 Part 2 (convert to H.264 for browsers). `synthetic:scenario` rendered in about a minute for the README's clip |
 | `uv run python -m humanoid_teleop info` | Prints the robot's joints, ranges and torque limits |
 | `uv run python -m humanoid_teleop.experiments.push_recovery` | Push-recovery experiment (about 1 min). Add `--output outputs/push.csv` to save the table |
 | `uv run python -m humanoid_teleop fetch-models` | Download the MediaPipe pose model (9 MB) and verify its checksum. Needed once, for anything that uses a camera or video |
