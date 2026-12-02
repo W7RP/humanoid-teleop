@@ -1,7 +1,9 @@
 # Humanoid Teleop
 
-A MuJoCo simulation where you control a Unitree G1 humanoid robot with your body through a webcam. It tracks your pose with MediaPipe, figures out what you're trying to do (pointing, crouching, walking, turning), and drives the robot with torque control, balance, and walking controllers under real physics.
+Personally my least favorite project despite what it took. The physics engine is pretty straightforward textbook stuff. The challenge is that humanoid robots fall over quite easily. Who woulda guessed that copying human movements with stiff joints was hard...
 
-The only thing this taught me is that humanoid robots suck. Just build functional robots instead...
+Uses a webcam and MediaPipe to drive a 33 kilogram Unitree G1 in MuJoCo with torque, balance, and walking controllers. Hand tracking lands within 3 to 6 millimeters median on synthetic operators, the balance controller survives an 89 newton forward push (versus 56 newtons with stiff joint PD), and it runs at 1.8x real time headless in Python.
+
+Bottlenecks include walking on noisy simulated sensors instead of ground truth. Only 120 of 152 noisy runs stayed upright, turning and running still tip over a lot, and the state estimate drifts up to 9 centimeters after walking 2 to 3 meters.
 
 ![Demo](docs/images/demo.gif)
